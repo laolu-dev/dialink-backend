@@ -82,26 +82,31 @@ The application will start on port `8080` by default unless configured otherwise
 
 ## Configuration ⚙️
 
-The application uses the `application.properties` or `application.yml` file located in `src/main/resources` for configuration.
+All secrets and connection details are read from environment variables only. Nothing sensitive is stored in `application.yml`, and the app refuses to start if a required variable is missing.
 
-| Property | Default Value | Description |
+| Environment Variable | Required | Description |
 | :--- | :--- | :--- |
-| `server.port` | `8080` | Port used by the backend. |
-| `spring.datasource.url` | `jdbc:postgresql://localhost:5432/dialink` | JDBC URL for the PostgreSQL database. |
-| `spring.datasource.username` | `postgres` | Database username. |
-| `spring.datasource.password` | `[secret]` | Database password. |
-| `jwt.secret` | `[secret]` | Secret key used to sign JWT tokens. |
+| `DB_URL` | yes | JDBC URL, e.g. `jdbc:postgresql://localhost:5432/dialink` |
+| `DB_USERNAME` | yes | Database user (must not be a superuser in production) |
+| `DB_PASSWORD` | yes | Database password |
+| `JWT_SECRET` | yes | Key used to sign access tokens (generate with `openssl rand -base64 64`) |
+| `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
+| `SERVER_PORT` | no | HTTP port, default `8080` |
+| `SPRING_PROFILES_ACTIVE` | no | `dev` for human-readable logs locally; production uses the default profile |
 
-### Environment Variables
+### Profiles
 
-For production or containerized environments, these values should generally be supplied as environment variables.
+- default: JSON (ECS) structured logs, `ddl-auto=validate`, Flyway migrations on startup.
+- `dev`: plain-text console logs including the request ID.
+- `test`: used by the test suite; the database comes from Testcontainers and secrets are generated per run.
 
-| Environment Variable | Description |
-| :--- | :--- |
-| `DB_URL` | Overrides `spring.datasource.url` |
-| `DB_USERNAME` | Overrides `spring.datasource.username` |
-| `DB_PASSWORD` | Overrides `spring.datasource.password` |
-| `JWT_SECRET` | Overrides `jwt.secret` |
+### Database migrations
+
+The schema is managed only by Flyway (`src/main/resources/db/migration`). Hibernate validates against it and never alters it. Migrations run automatically on startup.
+
+### Errors and request IDs
+
+Every error response is RFC 7807 `application/problem+json` with a `requestId` field. Send `X-Request-Id` to correlate a request; one is generated if absent and is always echoed back in the response header.
 
 ---
 
@@ -134,8 +139,10 @@ The project includes unit and integration tests for service and controller logic
 
 ### Running Tests
 
+Tests run against a real PostgreSQL 16 container via Testcontainers, so Docker must be running. The build requires JDK 21 (enforced).
+
 ```bash
-mvn test
+./mvnw test
 ```
 
 ---

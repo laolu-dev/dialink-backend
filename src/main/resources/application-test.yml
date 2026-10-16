@@ -1,0 +1,13 @@
+# Test profile. The datasource is supplied by Testcontainers (@ServiceConnection)
+# and secrets are generated per run in IntegrationTestBase, so nothing is pinned here.
+spring:
+  flyway:
+    clean-disabled: true
+
+logging:
+  structured:
+    format:
+      console: ""
+  level:
+    org.testcontainers: WARN
+    com.github.dockerjava: WARN
