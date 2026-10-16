@@ -1,23 +1,27 @@
-# Project Title: [Application Name] Backend 💻
+# Dialink Backend 💻
 
 ## Project Overview
 
-Welcome to the backend repository for **[Application Name]**! This application provides the necessary APIs and business logic to power the **[Describe the frontend/main purpose]**. It is built using **Spring Boot**, a framework for creating production-grade, stand-alone, Spring-based applications.
+Welcome to the backend repository for Dialink. This application provides the APIs and business logic that power the Dialink mobile healthcare booking experience. It is built with Spring Boot to provide a secure, scalable, and production-ready backend for user authentication, appointment management, and healthcare booking workflows.
 
 ### Key Features
-* **[Feature 1: e.g., RESTful API for User Management]**
-* **[Feature 2: e.g., Secure authentication and authorization (JWT/OAuth2)]**
-* **[Feature 3: e.g., Integration with [Database Name] for persistence]**
-* **[Feature 4: e.g., Asynchronous task processing/Email notification service]**
+
+- RESTful API for user registration and account management
+- Secure authentication and authorization using JWT
+- Appointment booking and lifecycle management for patients and healthcare providers
+- Database persistence for user and appointment records
+- Validation and business logic for healthcare appointment data
+- API documentation through Swagger/OpenAPI
 
 ### Technologies Used
+
 | Component | Technology | Version |
 | :--- | :--- | :--- |
-| **Framework** | Spring Boot | `[e.g., 3.2.0]` |
-| **Language** | Java | `[e.g., 21]` |
-| **Database** | [Database Name] | `[e.g., PostgreSQL 16]` |
-| **Build Tool** | [e.g., Maven / Gradle] | `[e.g., 3.9 / 8.5]` |
-| **Testing** | [e.g., JUnit 5, Mockito] | |
+| Framework | Spring Boot | 3.2.x |
+| Language | Java | 21 |
+| Database | PostgreSQL | 16 |
+| Build Tool | Maven | 3.9.6 |
+| Testing | JUnit 5, Mockito | |
 
 ---
 
@@ -27,138 +31,147 @@ Follow these steps to get a local copy of the project up and running for develop
 
 ### Prerequisites
 
-You'll need the following software installed on your machine:
-* **JDK**: [Java Development Kit] (`[e.g., 21]`)
-* **Build Tool**: [e.g., Maven or Gradle]
-* **IDE**: [e.g., IntelliJ IDEA, VS Code with Java extensions]
-* **Database**: A running instance of [Database Name] (or use the embedded/in-memory database configured, if applicable).
+You will need the following software installed on your machine:
+
+- JDK 21 or newer
+- Maven 3.9.6
+- IntelliJ IDEA, VS Code with Java extensions, or another Java IDE
+- A running PostgreSQL instance
 
 ### Installation and Run
 
-1.  **Clone the repository:**
-    ```bash
-    git clone [repository-url]
-    cd [project-folder-name]
-    ```
-2.  **Configure the Database:**
-    * Ensure your **[Database Name]** instance is running.
-    * Update the database connection details in `src/main/resources/application.properties` (or `application.yml`):
-        ```properties
-        # Example for H2/PostgreSQL/MySQL
-        spring.datasource.url=[your-database-url]
-        spring.datasource.username=[your-username]
-        spring.datasource.password=[your-password]
-        ```
-3.  **Build the Project:**
-    * **Using Maven:**
-        ```bash
-        mvn clean install
-        ```
-    * **Using Gradle:**
-        ```bash
-        ./gradlew clean build
-        ```
-4.  **Run the Application:**
-    * **Using the build tool:**
-        * Maven: `mvn spring-boot:run`
-        * Gradle: `./gradlew bootRun`
-    * **Using the JAR file:**
-        ```bash
-        java -jar target/[application-name]-[version].jar
-        ```
+1. Clone the repository:
 
-The application will typically start on port `8080` (or the port configured in your properties file). Access the base URL at `http://localhost:8080`.
+   ```bash
+   git clone <repository-url>
+   cd dialink-backend
+   ```
+
+2. Configure the database:
+
+   Ensure your PostgreSQL instance is running and update the values in `src/main/resources/application.properties` or `application.yml`:
+
+   ```properties
+   spring.datasource.url=jdbc:postgresql://localhost:5432/dialink
+   spring.datasource.username=postgres
+   spring.datasource.password=your-password
+   spring.jpa.hibernate.ddl-auto=update
+   ```
+
+3. Build the project:
+
+   ```bash
+   mvn clean install
+   ```
+
+4. Run the application:
+
+   ```bash
+   mvn spring-boot:run
+   ```
+
+   Alternatively, run the packaged JAR:
+
+   ```bash
+   java -jar target/dialink-backend-0.0.1-SNAPSHOT.jar
+   ```
+
+The application will start on port `8080` by default unless configured otherwise.
 
 ---
 
 ## Configuration ⚙️
 
-The application uses the `application.properties` (or `application.yml`) file located in `src/main/resources` for configuration.
+The application uses the `application.properties` or `application.yml` file located in `src/main/resources` for configuration.
 
 | Property | Default Value | Description |
 | :--- | :--- | :--- |
-| `server.port` | `8080` | The port the application runs on. |
-| `spring.datasource.url` | `[Example URL]` | JDBC URL for the database connection. |
-| `jwt.secret` | `[Secret Key]` | Secret key used for signing JWTs (if applicable). |
-| `[Custom Property]` | `[Value]` | [Brief description of custom property] |
+| `server.port` | `8080` | Port used by the backend. |
+| `spring.datasource.url` | `jdbc:postgresql://localhost:5432/dialink` | JDBC URL for the PostgreSQL database. |
+| `spring.datasource.username` | `postgres` | Database username. |
+| `spring.datasource.password` | `[secret]` | Database password. |
+| `jwt.secret` | `[secret]` | Secret key used to sign JWT tokens. |
 
 ### Environment Variables
 
-For production or containerized environments, these settings should typically be configured via environment variables to override the values in the properties file.
+For production or containerized environments, these values should generally be supplied as environment variables.
 
 | Environment Variable | Description |
 | :--- | :--- |
 | `DB_URL` | Overrides `spring.datasource.url` |
 | `DB_USERNAME` | Overrides `spring.datasource.username` |
-| `SECRET_KEY` | Overrides `jwt.secret` |
+| `DB_PASSWORD` | Overrides `spring.datasource.password` |
+| `JWT_SECRET` | Overrides `jwt.secret` |
 
 ---
 
 ## API Documentation and Endpoints 📑
 
-The application provides a **RESTful API**. Documentation is accessible through **Swagger/OpenAPI** once the application is running.
+The application exposes a RESTful API for the mobile client. Swagger/OpenAPI documentation is available once the app is running.
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/users` | Retrieve a list of all users. |
-| `POST` | `/api/v1/users` | Create a new user. |
-| `GET` | `/api/v1/users/{id}` | Retrieve a user by ID. |
-| `POST` | `/api/v1/auth/login` | Authenticate a user and receive a JWT. |
-| `[Method]` | `[Endpoint]` | [Description] |
+| `POST` | `/api/v1/auth/signup` | Register a new user |
+| `POST` | `/api/v1/auth/login` | Authenticate a user and return a JWT |
+| `GET` | `/api/v1/users` | Retrieve all users |
+| `GET` | `/api/v1/users/{id}` | Get a user by ID |
+| `POST` | `/api/v1/appointments` | Create a new appointment |
+| `GET` | `/api/v1/appointments` | Get all appointments |
+| `GET` | `/api/v1/appointments/user/{userId}` | Get appointments for a specific user |
+| `PATCH` | `/api/v1/appointments/{id}/confirm` | Confirm an appointment |
+| `DELETE` | `/api/v1/appointments/{id}` | Delete an appointment |
 
 ### Accessing API Documentation
 
-* **Swagger UI:** `http://localhost:8080/swagger-ui.html`
-* **OpenAPI JSON:** `http://localhost:8080/v3/api-docs`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
 
 ---
 
 ## Testing 🧪
 
-The project includes unit and integration tests.
+The project includes unit and integration tests for service and controller logic.
 
 ### Running Tests
 
-* **Using Maven:**
-    ```bash
-    mvn test
-    ```
-* **Using Gradle:**
-    ```bash
-    ./gradlew test
-    ```
+```bash
+mvn test
+```
+
 ---
 
 ## Deployment 🚀
 
-The standard deployment artifact is a **fat JAR** file generated by the Spring Boot build process.
+The standard deployment artifact is a Spring Boot JAR file.
 
-1.  **Build the JAR:** Run `mvn clean install` or `./gradlew clean build`. The JAR will be in the `target/` or `build/libs/` directory.
-2.  **Deploy:** Upload and run the JAR on your chosen server environment (e.g., AWS EC2, Heroku, or a container platform).
+1. Build the application:
+
+   ```bash
+   mvn clean install
+   ```
+
+2. Deploy the generated artifact from `target/` to your preferred server environment, such as AWS, Docker, or a VM.
 
 ### Containerization (Docker)
 
-If a `Dockerfile` is included, you can build and run the application as a Docker container:
-1.  **Build the image:**
-    ```bash
-    docker build -t [app-image-name] .
-    ```
-2.  **Run the container:**
-    ```bash
-    docker run -p 8080:8080 [app-image-name]
-    ```
+If Docker support is added later, you can build and run it as follows:
+
+```bash
+docker build -t dialink-backend .
+docker run -p 8080:8080 dialink-backend
+```
 
 ---
 
 ## Contributing
 
-Please read `CONTRIBUTING.md` for details on our code of conduct, and the process for submitting pull requests.
+Please read `CONTRIBUTING.md` for details on the contribution workflow and pull request process.
 
 ## License
 
-This project is licensed under the **[License Name]** - see the `LICENSE.md` file for details.
+This project is licensed under the MIT License. See the `LICENSE.md` file for details.
 
 ## Contact
 
-* **[Your Name/Team Name]** - [Your Email Address]
-* Project Link: [repository-url]
+- Team Name: Dialink
+- Project Link: <repository-url>
