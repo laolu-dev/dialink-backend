@@ -30,10 +30,10 @@ spring:
       app_db_role: ${DB_USERNAME:}
 
   jackson:
+    # Jackson 3 no longer fails on unknown properties by default; keep it strict.
+    # (Dates already serialize as ISO-8601 by default in Jackson 3.)
     deserialization:
       fail-on-unknown-properties: true
-    serialization:
-      write-dates-as-timestamps: false
     time-zone: UTC
 
   mvc:
