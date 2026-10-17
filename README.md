@@ -93,13 +93,24 @@ All secrets and connection details are read from environment variables only. Not
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | prod | Schema-owner credentials for migrations; the app itself connects as the less-privileged `DB_USERNAME` (see `docs/DATABASE.md`) |
 | `SERVER_PORT` | no | HTTP port, default `8080` |
-| `SPRING_PROFILES_ACTIVE` | no | `dev` for human-readable logs locally; production uses the default profile |
+| `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
 
-### Profiles
+### Profiles and environments
 
-- default: JSON (ECS) structured logs, `ddl-auto=validate`, Flyway migrations on startup.
-- `dev`: plain-text console logs including the request ID.
-- `test`: used by the test suite; the database comes from Testcontainers and secrets are generated per run.
+| Profile | Where | Notes |
+| :--- | :--- | :--- |
+| `local` | Developer laptop | Plain-text logs with request ID, debug logging, Swagger UI on |
+| `dev` | Deployed testers' environment (`dev` branch) | JSON logs, Swagger UI on, own database and secrets, synthetic data only |
+| `prod` | Production (`main` branch) | JSON logs, API docs disabled |
+| `test` | Automated tests | Testcontainers database, secrets generated per run |
+
+Changes flow `feat/*` → `dev` → `main`. See [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) for the promotion process and why dev and prod never share databases or secrets.
+
+To run locally:
+
+```bash
+SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run
+```
 
 ### Database migrations
 

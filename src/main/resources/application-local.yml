@@ -1,0 +1,16 @@
+# Developer laptop. Still reads DB_*, JWT_SECRET and PHI_ENCRYPTION_KEY from
+# the environment; this profile only changes developer ergonomics.
+logging:
+  structured:
+    format:
+      console: ""
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{requestId:-}] %logger{36} - %msg%n"
+  level:
+    com.tmdc.dialink: DEBUG
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

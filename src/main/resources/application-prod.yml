@@ -1,0 +1,7 @@
+# Production (built from `main`). API docs are off; the base configuration is
+# already production-safe, so this file only pins what must never be relaxed.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

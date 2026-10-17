@@ -53,6 +53,13 @@ logging:
     format:
       console: ecs
 
+# Secure by default: API docs are enabled only by the local and dev profiles.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 dialink:
   security:
     jwt-secret: ${JWT_SECRET:}

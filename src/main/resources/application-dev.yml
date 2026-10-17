@@ -1,10 +1,8 @@
-# Local development. Still reads DB_*, JWT_SECRET and PHI_ENCRYPTION_KEY from
-# the environment; this profile only changes developer ergonomics.
-logging:
-  structured:
-    format:
-      console: ""
-  pattern:
-    console: "%d{HH:mm:ss.SSS} %-5level [%X{requestId:-}] %logger{36} - %msg%n"
-  level:
-    com.tmdc.dialink: DEBUG
+# Deployed dev environment for testers (built from the `dev` branch).
+# Same security controls as prod; differs only in tooling and exposure.
+# Uses its own database and secrets, and synthetic data only: never real PHI.
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
