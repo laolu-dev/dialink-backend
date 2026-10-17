@@ -27,6 +27,8 @@ variables:
   TRIVY_VERSION: "0.75.0"
   FLYWAY_VERSION: "12.4.0"
   VERCEL_CLI_VERSION: "62.1.0"
+  # GitLab's SAST and Secret Detection templates skip merge request pipelines unless enabled.
+  AST_ENABLE_MR_PIPELINES: "true"
 
 include:
   - template: Jobs/Secret-Detection.gitlab-ci.yml
