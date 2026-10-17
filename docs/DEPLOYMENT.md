@@ -6,7 +6,7 @@ The backend runs on Vercel as a container (`Dockerfile.vercel` + `vercel.json`).
 
 | Trigger | Jobs |
 | :--- | :--- |
-| Merge request | `test` (full suite against PostgreSQL 16 via Testcontainers), `build_image`, `trivy_image`, `trivy_repo`, GitLab Secret Detection and SAST |
+| Merge request | `test` (full suite against PostgreSQL 16 via Testcontainers), `build_image`, `trivy_image` (OS packages and bundled jars), `trivy_repo` (secrets, Dockerfile misconfiguration), GitLab Secret Detection and SAST |
 | Push to `dev` (merged MR) | all of the above → `migrate_dev` → `deploy_dev` |
 | Push to `main` (merged MR) | all of the above → `migrate_prod` → `deploy_prod` |
 

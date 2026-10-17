@@ -12,7 +12,7 @@ RUN ./mvnw -B --no-transfer-progress -q -DskipTests package \
  && cp target/dialink-*.jar /workspace/app.jar
 
 # Minimal runtime: no shell, no package manager, runs as non-root (uid 65532).
-FROM gcr.io/distroless/java21-debian12:nonroot
+FROM gcr.io/distroless/java21-debian13:nonroot
 WORKDIR /app
 COPY --from=build --chown=nonroot:nonroot /workspace/app.jar /app/app.jar
 ENV PORT=8080 \

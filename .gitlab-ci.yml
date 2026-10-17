@@ -25,7 +25,7 @@ variables:
   MAVEN_CLI_OPTS: "-B --no-transfer-progress"
   DOCKER_VERSION: "29.8.2"
   TRIVY_VERSION: "0.75.0"
-  FLYWAY_VERSION: "11.7.2"
+  FLYWAY_VERSION: "12.4.0"
   VERCEL_CLI_VERSION: "62.1.0"
 
 include:
@@ -91,7 +91,7 @@ trivy_image:
     paths: [.trivycache]
   script:
     # Fail on fixable HIGH/CRITICAL vulnerabilities in OS packages or bundled jars.
-    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress
+    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --skip-version-check
 
 trivy_repo:
   stage: scan
@@ -105,11 +105,13 @@ trivy_repo:
     key: trivy
     paths: [.trivycache]
   script:
-    # Dependencies (pom.xml), committed secrets, and Dockerfile misconfiguration.
+    # Committed secrets and Dockerfile misconfiguration. Dependency CVEs are covered by
+    # trivy_image, which scans the exact jars that ship. --offline-scan stops Trivy from
+    # resolving pom.xml against Maven Central (which rate-limits shared CI IPs).
     - >
-      trivy fs . --scanners vuln,secret,misconfig
+      trivy fs . --scanners secret,misconfig --offline-scan
       --file-patterns "dockerfile:Dockerfile.vercel"
-      --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress
+      --exit-code 1 --severity HIGH,CRITICAL --no-progress --skip-version-check
 
 # --- migrate --------------------------------------------------------------
 # Runs as the schema owner. FLYWAY_URL, FLYWAY_USER, FLYWAY_PASSWORD and
