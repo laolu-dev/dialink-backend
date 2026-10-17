@@ -18,8 +18,13 @@ import java.util.Base64;
 @ActiveProfiles("test")
 public abstract class IntegrationTestBase {
 
+    /** Non-owner role the app uses in production; created by db/test-roles.sql. */
+    public static final String APP_ROLE = "dialink_app";
+    public static final String APP_ROLE_PASSWORD = "dialink_app_test_only";
+
     @ServiceConnection
-    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
+            .withInitScript("db/test-roles.sql");
 
     private static final String JWT_SECRET = randomBase64(64);
     private static final String PHI_KEY = randomBase64(32);
@@ -32,6 +37,7 @@ public abstract class IntegrationTestBase {
     static void secrets(DynamicPropertyRegistry registry) {
         registry.add("dialink.security.jwt-secret", () -> JWT_SECRET);
         registry.add("dialink.security.phi-encryption-key", () -> PHI_KEY);
+        registry.add("spring.flyway.placeholders.app_db_role", () -> APP_ROLE);
     }
 
     private static String randomBase64(int bytes) {
