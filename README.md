@@ -21,7 +21,7 @@ Welcome to the backend repository for Dialink. This application provides the API
 | Language | Java | 21 |
 | Database | PostgreSQL | 16 |
 | Build Tool | Maven (via `./mvnw`) | 3.10.0 |
-| Testing | JUnit 5, Mockito | |
+| Testing | JUnit 5, Mockito, Testcontainers | Testcontainers 2.0.5 |
 
 ---
 
