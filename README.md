@@ -17,7 +17,7 @@ Welcome to the backend repository for Dialink. This application provides the API
 
 | Component | Technology | Version |
 | :--- | :--- | :--- |
-| Framework | Spring Boot | 3.2.x |
+| Framework | Spring Boot | 3.5.16 |
 | Language | Java | 21 |
 | Database | PostgreSQL | 16 |
 | Build Tool | Maven (via `./mvnw`) | 3.10.0 |
