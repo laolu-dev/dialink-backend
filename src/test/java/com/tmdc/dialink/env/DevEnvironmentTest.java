@@ -35,6 +35,6 @@ class DevEnvironmentTest extends IntegrationTestBase {
 
     @Test
     void otherRoutesStillRequireAuthentication() throws Exception {
-        mvc.perform(get("/api/v1/users")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/users")).andExpect(status().isUnauthorized());
     }
 }

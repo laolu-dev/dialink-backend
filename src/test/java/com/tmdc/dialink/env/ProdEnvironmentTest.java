@@ -31,8 +31,8 @@ class ProdEnvironmentTest extends IntegrationTestBase {
 
     @Test
     void apiDocsAreNotPublic() throws Exception {
-        mvc.perform(get("/v3/api-docs")).andExpect(status().isForbidden());
-        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isForbidden());
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isUnauthorized());
     }
 
     @Test
