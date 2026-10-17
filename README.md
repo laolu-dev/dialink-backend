@@ -91,8 +91,8 @@ All secrets and connection details are read from environment variables only. Not
 | `DB_PASSWORD` | yes | Database password |
 | `JWT_SECRET` | yes | Key used to sign access tokens (generate with `openssl rand -base64 64`) |
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
-| `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | prod | Schema-owner credentials for migrations; the app itself connects as the less-privileged `DB_USERNAME` (see `docs/DATABASE.md`) |
-| `SERVER_PORT` | no | HTTP port, default `8080` |
+| `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | local only | Optional schema-owner credentials for in-app migrations on a laptop. In dev and prod, CI runs migrations and the app never holds owner credentials (see `docs/DEPLOYMENT.md`) |
+| `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
 
 ### Profiles and environments
@@ -173,23 +173,18 @@ Tests run against a real PostgreSQL 16 container via Testcontainers, so Docker m
 
 ## Deployment 🚀
 
-The standard deployment artifact is a Spring Boot JAR file.
+The backend is deployed to Vercel as a container by GitLab CI/CD:
 
-1. Build the application:
+- Merge requests run the tests and security scans.
+- Merging into `dev` migrates the dev database and deploys the testers' environment.
+- Merging into `main` does the same for production.
 
-   ```bash
-   mvn clean install
-   ```
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the pipeline and one-time setup, and [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md) for the promotion flow.
 
-2. Deploy the generated artifact from `target/` to your preferred server environment, such as AWS, Docker, or a VM.
-
-### Containerization (Docker)
-
-If Docker support is added later, you can build and run it as follows:
+To build and run the production image locally:
 
 ```bash
-docker build -t dialink-backend .
-docker run -p 8080:8080 dialink-backend
+docker build -f Dockerfile.vercel -t dialink .
 ```
 
 ---

@@ -1,0 +1,10 @@
+# Only what the image build needs is uploaded to Vercel / sent to the Docker daemon.
+target/
+.idea/
+.vscode/
+.git/
+.gitlab-ci.yml
+docs/
+HELP.md
+*.iml
+.m2/

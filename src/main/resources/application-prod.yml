@@ -5,3 +5,13 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+# Behind Vercel's proxy: trust X-Forwarded-* so client IPs (audit log, rate limits) are real.
+server:
+  forward-headers-strategy: framework
+
+spring:
+  flyway:
+    # Migrations run from CI as the schema owner before each deploy (.gitlab-ci.yml).
+    # The deployed app only holds the least-privileged app-role credentials.
+    enabled: false
