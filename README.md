@@ -91,6 +91,7 @@ All secrets and connection details are read from environment variables only. Not
 | `DB_PASSWORD` | yes | Database password |
 | `JWT_SECRET` | yes | Key used to sign access tokens (generate with `openssl rand -base64 64`) |
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
+| `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | prod | Schema-owner credentials for migrations; the app itself connects as the less-privileged `DB_USERNAME` (see `docs/DATABASE.md`) |
 | `SERVER_PORT` | no | HTTP port, default `8080` |
 | `SPRING_PROFILES_ACTIVE` | no | `dev` for human-readable logs locally; production uses the default profile |
 
@@ -103,6 +104,18 @@ All secrets and connection details are read from environment variables only. Not
 ### Database migrations
 
 The schema is managed only by Flyway (`src/main/resources/db/migration`). Hibernate validates against it and never alters it. Migrations run automatically on startup.
+
+- `V1__core_schema.sql`: users, patient and provider profiles, schedules, refresh tokens, idempotency keys
+- `V2__appointments_constraints.sql`: appointments with a database-level no-double-booking exclusion constraint, and the append-only audit log
+- `V3__app_role_grants.sql`: least-privilege grants for the application role
+
+To create a fresh local database:
+
+```bash
+createdb dialink
+```
+
+Then start the app. Migrations apply on boot. Role setup, grants and rules for adding migrations are in [docs/DATABASE.md](docs/DATABASE.md).
 
 ### Errors and request IDs
 

@@ -24,6 +24,10 @@ spring:
     locations: classpath:db/migration
     validate-on-migrate: true
     clean-disabled: true
+    # Migrations may run as the schema owner (SPRING_FLYWAY_USER / SPRING_FLYWAY_PASSWORD)
+    # while the app connects as DB_USERNAME; V3 grants that role least privilege.
+    placeholders:
+      app_db_role: ${DB_USERNAME:}
 
   jackson:
     deserialization:
