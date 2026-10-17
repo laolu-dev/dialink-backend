@@ -1,0 +1,42 @@
+package com.tmdc.dialink.support;
+
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+
+/**
+ * Boots the full application against a real PostgreSQL 16 container (never H2).
+ * One container is shared across all test classes; secrets are random per JVM run.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+public abstract class IntegrationTestBase {
+
+    @ServiceConnection
+    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
+
+    private static final String JWT_SECRET = randomBase64(64);
+    private static final String PHI_KEY = randomBase64(32);
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void secrets(DynamicPropertyRegistry registry) {
+        registry.add("dialink.security.jwt-secret", () -> JWT_SECRET);
+        registry.add("dialink.security.phi-encryption-key", () -> PHI_KEY);
+    }
+
+    private static String randomBase64(int bytes) {
+        byte[] buf = new byte[bytes];
+        new SecureRandom().nextBytes(buf);
+        return Base64.getEncoder().encodeToString(buf);
+    }
+}
