@@ -20,7 +20,7 @@ Welcome to the backend repository for Dialink. This application provides the API
 | Framework | Spring Boot | 3.2.x |
 | Language | Java | 21 |
 | Database | PostgreSQL | 16 |
-| Build Tool | Maven | 3.9.6 |
+| Build Tool | Maven (via `./mvnw`) | 3.10.0 |
 | Testing | JUnit 5, Mockito | |
 
 ---
@@ -34,7 +34,7 @@ Follow these steps to get a local copy of the project up and running for develop
 You will need the following software installed on your machine:
 
 - JDK 21 or newer
-- Maven 3.9.6
+- Maven 3.10.0 (or use the bundled `./mvnw` wrapper)
 - IntelliJ IDEA, VS Code with Java extensions, or another Java IDE
 - A running PostgreSQL instance
 

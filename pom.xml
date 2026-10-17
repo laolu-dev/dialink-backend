@@ -139,7 +139,7 @@
                                     <message>Dialink builds on Java 21. Point JAVA_HOME at a JDK 21.</message>
                                 </requireJavaVersion>
                                 <requireMavenVersion>
-                                    <version>[3.9.6,4)</version>
+                                    <version>[3.10.0,4)</version>
                                 </requireMavenVersion>
                             </rules>
                         </configuration>
