@@ -10,3 +10,4 @@ Decisions that need human input (spec section 12) or that deviate from the spec.
 | 4 | Where encryption keys live in production (KMS, Vault, ...). | Open | `PHI_ENCRYPTION_KEY` and `JWT_SECRET` from environment variables, behind a `KeyProvider` abstraction (Phase 5). |
 | 5 | Retention periods and right-to-erasure process. | Open (legal input needed) | Soft delete only; no purge job. |
 | 6 | Cloud BAA. | Open | None assumed. No third-party service receives user data. |
+| 7 | Hosting and deployment targets for the dev and prod environments. | Open | Not deployed yet. Each environment must get its own database and secrets (`docs/ENVIRONMENTS.md`). |
