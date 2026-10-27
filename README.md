@@ -148,13 +148,25 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `GET` | `/api/v1/users` | admin | live |
 | `GET` | `/api/v1/users/{id}` | yourself; admin: anyone | live |
 | `POST` | `/api/v1/users` | admin (the only way to create providers and admins) | live |
+| `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin | live |
+| `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
+| `GET` | `/api/v1/providers` | any signed-in user (bookable providers only) | live |
+| `GET` | `/api/v1/providers/{id}` | any signed-in user; license and NPI shown to admin and the provider only | live |
+| `POST` | `/api/v1/providers` | admin (attaches a profile to a PROVIDER account) | live |
+| `PUT` | `/api/v1/providers/{id}` | admin | live |
+| `GET` | `/api/v1/providers/{id}/schedules` | any signed-in user | live |
+| `POST` | `/api/v1/providers/{id}/schedules` | that provider, admin | live |
+| `PUT` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
+| `DELETE` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
 | `POST` | `/api/v1/appointments` | patient (as themselves), admin | Phase 6 |
 | `GET` | `/api/v1/appointments` | admin | Phase 6 |
 | `GET` | `/api/v1/appointments/user/{userId}` | own appointments; admin: anyone | Phase 6 |
 | `PATCH` | `/api/v1/appointments/{id}/confirm` | the appointment's provider, admin | Phase 6 |
 | `DELETE` | `/api/v1/appointments/{id}` | own and still `REQUESTED`; admin | Phase 6 |
 
-A resource that belongs to someone else returns **404**, exactly like one that does not exist, so ids cannot be probed. List endpoints take `page` and `size` (maximum 100) and return `{ items, page, size, totalElements }`.
+A resource that belongs to someone else returns **404**, exactly like one that does not exist, so ids cannot be probed. The exception is a provider's schedule: providers are publicly listed, so changing someone else's schedule is a plain **403**.
+
+Patient date of birth, address and emergency contact are encrypted in the database (see [docs/DATABASE.md](docs/DATABASE.md)). Schedule windows are weekly local times in the provider's `timeZone` (an IANA id such as `Africa/Lagos`); overlapping windows on the same day are rejected with 409. List endpoints take `page` and `size` (maximum 100) and return `{ items, page, size, totalElements }`.
 
 ### Authentication
 
