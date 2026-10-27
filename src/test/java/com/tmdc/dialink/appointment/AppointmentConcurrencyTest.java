@@ -95,5 +95,7 @@ class AppointmentConcurrencyTest extends IntegrationTestBase {
                 provider.profileId())).isOne();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM appointment_audit_log l JOIN appointments a ON a.id = l.appointment_id "
                 + "WHERE a.provider_id = ?", Integer.class, provider.profileId())).as("losers leave no audit rows").isOne();
+        // The patients are reused: free the winner's time and booking allowance for the next repetition.
+        jdbc.update("UPDATE appointments SET status = 'CANCELLED' WHERE provider_id = ?", provider.profileId());
     }
 }

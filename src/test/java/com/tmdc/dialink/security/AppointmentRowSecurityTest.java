@@ -150,6 +150,35 @@ class AppointmentRowSecurityTest extends IntegrationTestBase {
         }
     }
 
+    @Test
+    void busyTimesAreVisibleToEveryoneButOnlyAsTimes() throws SQLException {
+        try (Connection app = as(patientB, "PATIENT");
+             PreparedStatement query = app.prepareStatement("SELECT * FROM provider_busy_ranges(?, ?, ?)")) {
+            query.setObject(1, providerId);
+            query.setTimestamp(2, Timestamp.from(START.minus(1, ChronoUnit.DAYS)));
+            query.setTimestamp(3, Timestamp.from(START.plus(1, ChronoUnit.DAYS)));
+            try (ResultSet rs = query.executeQuery()) {
+                assertThat(rs.getMetaData().getColumnCount()).as("start and end only").isEqualTo(2);
+                int rows = 0;
+                while (rs.next()) {
+                    rows++;
+                }
+                assertThat(rows).as("patient A's appointment included, though RLS hides the row").isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    void busyTimesCannotBeDumpedInOneCall() throws SQLException {
+        try (Connection app = as(patientB, "PATIENT");
+             PreparedStatement query = app.prepareStatement("SELECT * FROM provider_busy_ranges(?, ?, ?)")) {
+            query.setObject(1, providerId);
+            query.setTimestamp(2, Timestamp.from(START.minus(1, ChronoUnit.DAYS)));
+            query.setTimestamp(3, Timestamp.from(START.plus(40, ChronoUnit.DAYS)));
+            assertThatThrownBy(query::executeQuery).hasMessageContaining("at most 32 days");
+        }
+    }
+
     // --- helpers -------------------------------------------------------------------------
 
     private User account(Role role) {

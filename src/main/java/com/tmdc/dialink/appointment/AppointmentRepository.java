@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +23,25 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
     Optional<Appointment> findForUpdate(@Param("id") UUID id);
 
     Page<Appointment> findAllByDeletedAtIsNull(Pageable pageable);
+
+    /** Serialises bookings by one patient for the rest of the transaction, so the limit counts cannot race. */
+    @Query(value = "select cast(pg_advisory_xact_lock(hashtextextended(:key, 0)) as text)", nativeQuery = true)
+    String lockForBooking(@Param("key") String key);
+
+    @Query("""
+            select count(a) from Appointment a
+            where a.patientId = :patientId and a.deletedAt is null and a.endTime > :now
+              and a.status in (com.tmdc.dialink.appointment.AppointmentStatus.REQUESTED,
+                               com.tmdc.dialink.appointment.AppointmentStatus.CONFIRMED)""")
+    long countActive(@Param("patientId") UUID patientId, @Param("now") Instant now);
+
+    @Query("""
+            select count(a) from Appointment a
+            where a.patientId = :patientId and a.providerId = :providerId and a.deletedAt is null and a.endTime > :now
+              and a.status in (com.tmdc.dialink.appointment.AppointmentStatus.REQUESTED,
+                               com.tmdc.dialink.appointment.AppointmentStatus.CONFIRMED)""")
+    long countActiveWithProvider(@Param("patientId") UUID patientId, @Param("providerId") UUID providerId,
+                                 @Param("now") Instant now);
 
     Page<Appointment> findAllByPatientIdAndDeletedAtIsNull(UUID patientId, Pageable pageable);
 

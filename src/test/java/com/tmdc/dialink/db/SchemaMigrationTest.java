@@ -55,7 +55,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V5__patient_profiles_rls.sql",
                             "V6__user_names.sql",
                             "V7__account_invites.sql",
-                            "V8__appointments_rls.sql");
+                            "V8__appointments_rls.sql",
+                            "V9__booking_limits_reschedule.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
@@ -98,6 +99,7 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "appointments.provider_id -> provider_profiles",
                     "appointment_audit_log.appointment_id -> appointments",
                     "appointment_audit_log.changed_by -> users",
+                    "appointments.rescheduled_from -> appointments",
                     "refresh_tokens.user_id -> users",
                     "refresh_tokens.replaced_by -> refresh_tokens",
                     "idempotency_keys.user_id -> users",
@@ -283,10 +285,24 @@ class SchemaMigrationTest extends IntegrationTestBase {
 
         @Test
         void differentProvidersMayShareASlot() {
+            Instant start = futureSlot();
+            insertAppointment(insertUser("s-" + UUID.randomUUID() + "@example.com", "PATIENT"), insertProvider(),
+                    start, start.plus(30, ChronoUnit.MINUTES), "REQUESTED");
+
+            insertAppointment(insertUser("s-" + UUID.randomUUID() + "@example.com", "PATIENT"), insertProvider(),
+                    start, start.plus(30, ChronoUnit.MINUTES), "REQUESTED");
+        }
+
+        @Test
+        void aPatientCannotHoldOverlappingAppointmentsEvenWithDifferentProviders() {
             UUID patient = insertUser("s-" + UUID.randomUUID() + "@example.com", "PATIENT");
             Instant start = futureSlot();
-            insertAppointment(patient, insertProvider(), start, start.plus(30, ChronoUnit.MINUTES), "REQUESTED");
+            UUID first = insertAppointment(patient, insertProvider(), start, start.plus(30, ChronoUnit.MINUTES), "CONFIRMED");
 
+            assertSqlState(() -> insertAppointment(patient, insertProvider(),
+                    start.plus(15, ChronoUnit.MINUTES), start.plus(45, ChronoUnit.MINUTES), "REQUESTED"), EXCLUSION_VIOLATION);
+            insertAppointment(patient, insertProvider(), start.plus(30, ChronoUnit.MINUTES), start.plus(60, ChronoUnit.MINUTES), "REQUESTED");
+            jdbc.update("UPDATE appointments SET status = 'CANCELLED' WHERE id = ?", first);
             insertAppointment(patient, insertProvider(), start, start.plus(30, ChronoUnit.MINUTES), "REQUESTED");
         }
     }
