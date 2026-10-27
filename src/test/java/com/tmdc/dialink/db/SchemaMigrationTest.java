@@ -54,7 +54,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V4__provider_time_zone.sql",
                             "V5__patient_profiles_rls.sql",
                             "V6__user_names.sql",
-                            "V7__account_invites.sql");
+                            "V7__account_invites.sql",
+                            "V8__appointments_rls.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
@@ -333,7 +334,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
         @Test
         void appRoleCanInsertAndSelectAudit() {
             withAppRole(app -> {
-                UUID audit = insertAuditRow(app);
+                // The appointment is set up as the owner: as the app role, RLS (V8) needs a caller.
+                UUID audit = insertAuditRow(jdbc, app);
                 assertThat(app.queryForObject(
                         "SELECT count(*) FROM appointment_audit_log WHERE id = ?", Integer.class, audit)).isEqualTo(1);
             });
@@ -422,9 +424,13 @@ class SchemaMigrationTest extends IntegrationTestBase {
     }
 
     private static UUID insertAuditRow(JdbcTemplate db) {
-        UUID patient = insertUser(db, "a-" + UUID.randomUUID() + "@example.com", "PATIENT");
+        return insertAuditRow(db, db);
+    }
+
+    private static UUID insertAuditRow(JdbcTemplate setup, JdbcTemplate db) {
+        UUID patient = insertUser(setup, "a-" + UUID.randomUUID() + "@example.com", "PATIENT");
         Instant start = futureSlot();
-        UUID appointment = insertAppointment(db, patient, insertProvider(db),
+        UUID appointment = insertAppointment(setup, patient, insertProvider(setup),
                 start, start.plus(30, ChronoUnit.MINUTES), "REQUESTED");
         UUID id = UUID.randomUUID();
         db.update("INSERT INTO appointment_audit_log (id, appointment_id, old_status, new_status, changed_by, request_id, ip_address) "

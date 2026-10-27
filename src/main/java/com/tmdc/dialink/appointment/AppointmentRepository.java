@@ -1,0 +1,40 @@
+package com.tmdc.dialink.appointment;
+
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/** Soft-deleted appointments are invisible to every query here except {@link #findById}. */
+public interface AppointmentRepository extends JpaRepository<Appointment, UUID> {
+
+    Optional<Appointment> findByIdAndDeletedAtIsNull(UUID id);
+
+    /** Serialises status changes on one appointment, so two cannot both pass the state check. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Appointment a where a.id = :id and a.deletedAt is null")
+    Optional<Appointment> findForUpdate(@Param("id") UUID id);
+
+    Page<Appointment> findAllByDeletedAtIsNull(Pageable pageable);
+
+    Page<Appointment> findAllByPatientIdAndDeletedAtIsNull(UUID patientId, Pageable pageable);
+
+    Page<Appointment> findAllByProviderIdAndDeletedAtIsNull(UUID providerId, Pageable pageable);
+
+    /**
+     * Whether the provider account has a current or past (not cancelled, not deleted)
+     * appointment with the patient: the care relationship that lets a provider read the
+     * patient's profile (OPEN_QUESTIONS #21). The RLS policy in V8 uses the same rule.
+     */
+    @Query("""
+            select count(a) > 0 from Appointment a, com.tmdc.dialink.provider.ProviderProfile p
+            where p.id = a.providerId and p.userId = :providerUserId and a.patientId = :patientId
+              and a.deletedAt is null and a.status <> com.tmdc.dialink.appointment.AppointmentStatus.CANCELLED""")
+    boolean hasCareRelationship(@Param("providerUserId") UUID providerUserId, @Param("patientId") UUID patientId);
+}

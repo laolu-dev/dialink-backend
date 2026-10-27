@@ -1,11 +1,15 @@
 package com.tmdc.dialink.security;
 
+import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
+import com.tmdc.dialink.appointment.AppointmentService;
 import com.tmdc.dialink.auth.AccessTokenService;
 import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
 import com.tmdc.dialink.patient.PatientProfileService;
 import com.tmdc.dialink.provider.ProviderDtos.CreateProviderRequest;
 import com.tmdc.dialink.provider.ProviderDtos.ProviderResponse;
 import com.tmdc.dialink.provider.ProviderService;
+import com.tmdc.dialink.provider.ScheduleDtos.ScheduleRequest;
+import com.tmdc.dialink.provider.ScheduleService;
 import com.tmdc.dialink.support.IntegrationTestBase;
 import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
@@ -27,12 +31,19 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -40,8 +51,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Phase 4/5 acceptance: every role against every endpoint that exists so far (spec 7), and
- * IDOR attempts. Appointment rows are added with the appointment endpoints in Phase 6.
+ * Every role against every endpoint (spec 7), and IDOR attempts. Appointment visibility
+ * and lifecycle details are in AppointmentApiTest.
  */
 @AutoConfigureMockMvc
 class AuthorizationMatrixTest extends IntegrationTestBase {
@@ -69,6 +80,12 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
     @Autowired
     PatientProfileService patientProfiles;
 
+    @Autowired
+    ScheduleService scheduleService;
+
+    @Autowired
+    AppointmentService appointmentService;
+
     /** Caller under test; ANONYMOUS sends no token. */
     enum Caller { ANONYMOUS, PATIENT, PROVIDER, ADMIN }
 
@@ -76,13 +93,17 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
         LIST_USERS, GET_SELF, GET_OTHER_PATIENT, CREATE_USER, LOGOUT_ALL, SIGNUP,
         PUT_PATIENT_PROFILE, GET_OTHER_PATIENT_PROFILE,
         LIST_PROVIDERS, GET_PROVIDER, CREATE_PROVIDER_PROFILE, UPDATE_PROVIDER_PROFILE,
-        LIST_SCHEDULES, ADD_SCHEDULE_TO_OWN_PROFILE
+        LIST_SCHEDULES, ADD_SCHEDULE_TO_OWN_PROFILE,
+        BOOK_APPOINTMENT, LIST_ALL_APPOINTMENTS, LIST_OWN_APPOINTMENTS, LIST_OTHER_PATIENTS_APPOINTMENTS,
+        GET_APPOINTMENT, CONFIRM_APPOINTMENT, CANCEL_APPOINTMENT, DELETE_REQUESTED_APPOINTMENT
     }
 
     private Map<Caller, User> users;
     private User otherPatient;
     /** Profile of the PROVIDER caller. */
     private ProviderResponse providerProfile;
+    /** REQUESTED appointment of the PATIENT caller with the PROVIDER caller. */
+    private UUID appointmentId;
 
     @BeforeEach
     void createCallers() {
@@ -94,6 +115,12 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
         providerProfile = providerProfileFor(users.get(Caller.PROVIDER));
         patientProfiles.put(new CurrentUser(otherPatient.getId(), Role.PATIENT), otherPatient.getId(),
                 new PatientProfileRequest(null, "female", null, null));
+        CurrentUser admin = new CurrentUser(users.get(Caller.ADMIN).getId(), Role.ADMIN);
+        for (DayOfWeek day : DayOfWeek.values()) {
+            scheduleService.create(admin, providerProfile.id(), new ScheduleRequest(day, LocalTime.of(8, 0), LocalTime.of(18, 0), 30));
+        }
+        appointmentId = appointmentService.book(new CurrentUser(users.get(Caller.PATIENT).getId(), Role.PATIENT),
+                new BookAppointmentRequest(providerProfile.id(), slot(10, 0).atOffset(java.time.ZoneOffset.UTC), null, "Matrix"), null).appointment().id();
     }
 
     static Stream<Arguments> matrix() {
@@ -105,16 +132,28 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                 row(Endpoint.CREATE_USER,                  401,      403,    403,     201),
                 row(Endpoint.LOGOUT_ALL,                   401,      204,    204,     204),
                 row(Endpoint.SIGNUP,                       201,      201,    201,     201),
-                // patient profile of the PATIENT caller (admin acts on it too); providers have no access yet
+                // patient profile of the PATIENT caller (admin acts on it too); providers never write
                 row(Endpoint.PUT_PATIENT_PROFILE,          401,      201,    403,     201),
-                row(Endpoint.GET_OTHER_PATIENT_PROFILE,    401,      404,    403,     200),
+                // otherPatient has no appointment with the PROVIDER caller
+                row(Endpoint.GET_OTHER_PATIENT_PROFILE,    401,      404,    404,     200),
                 row(Endpoint.LIST_PROVIDERS,               401,      200,    200,     200),
                 row(Endpoint.GET_PROVIDER,                 401,      200,    200,     200),
                 row(Endpoint.CREATE_PROVIDER_PROFILE,      401,      403,    403,     201),
                 row(Endpoint.UPDATE_PROVIDER_PROFILE,      401,      403,    403,     200),
                 row(Endpoint.LIST_SCHEDULES,               401,      200,    200,     200),
                 // schedule of the PROVIDER caller's own profile
-                row(Endpoint.ADD_SCHEDULE_TO_OWN_PROFILE,  401,      403,    201,     201)
+                row(Endpoint.ADD_SCHEDULE_TO_OWN_PROFILE,  401,      403,    201,     201),
+                // with the PROVIDER caller; the admin books for the PATIENT caller
+                row(Endpoint.BOOK_APPOINTMENT,             401,      201,    403,     201),
+                row(Endpoint.LIST_ALL_APPOINTMENTS,        401,      403,    403,     200),
+                // GET /appointments/user/{caller's own id}
+                row(Endpoint.LIST_OWN_APPOINTMENTS,        401,      200,    200,     200),
+                row(Endpoint.LIST_OTHER_PATIENTS_APPOINTMENTS, 401,  404,    404,     200),
+                // the PATIENT caller's appointment with the PROVIDER caller
+                row(Endpoint.GET_APPOINTMENT,              401,      200,    200,     200),
+                row(Endpoint.CONFIRM_APPOINTMENT,          401,      403,    200,     200),
+                row(Endpoint.CANCEL_APPOINTMENT,           401,      200,    200,     200),
+                row(Endpoint.DELETE_REQUESTED_APPOINTMENT, 401,      204,    403,     204)
         ).flatMap(s -> s);
     }
 
@@ -156,8 +195,19 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             case LIST_SCHEDULES -> get("/api/v1/providers/{id}/schedules", providerProfile.id());
             case ADD_SCHEDULE_TO_OWN_PROFILE -> post("/api/v1/providers/{id}/schedules", providerProfile.id())
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsString(Map.of("dayOfWeek", "MONDAY", "startTime", "09:00",
-                            "endTime", "12:00", "slotMinutes", 30)));
+                    .content(json.writeValueAsString(Map.of("dayOfWeek", "MONDAY", "startTime", "19:00",
+                            "endTime", "21:00", "slotMinutes", 30)));
+            case BOOK_APPOINTMENT -> post("/api/v1/appointments").contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("providerId", providerProfile.id(),
+                            "startTime", slot(11, 0).toString(), "patientId", users.get(Caller.PATIENT).getId())));
+            case LIST_ALL_APPOINTMENTS -> get("/api/v1/appointments");
+            case LIST_OWN_APPOINTMENTS -> get("/api/v1/appointments/user/{id}",
+                    caller == Caller.ANONYMOUS ? otherPatient.getId() : users.get(caller).getId());
+            case LIST_OTHER_PATIENTS_APPOINTMENTS -> get("/api/v1/appointments/user/{id}", otherPatient.getId());
+            case GET_APPOINTMENT -> get("/api/v1/appointments/{id}", appointmentId);
+            case CONFIRM_APPOINTMENT -> patch("/api/v1/appointments/{id}/confirm", appointmentId);
+            case CANCEL_APPOINTMENT -> patch("/api/v1/appointments/{id}/cancel", appointmentId);
+            case DELETE_REQUESTED_APPOINTMENT -> delete("/api/v1/appointments/{id}", appointmentId);
         };
         if (caller != Caller.ANONYMOUS) {
             request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(users.get(caller)));
@@ -306,6 +356,12 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
     }
 
     // --- helpers --------------------------------------------------------------------------
+
+    /** Tomorrow at the given time in the provider's zone. */
+    private static Instant slot(int hour, int minute) {
+        ZoneId lagos = ZoneId.of("Africa/Lagos");
+        return LocalDate.now(lagos).plusDays(1).atTime(hour, minute).atZone(lagos).toInstant();
+    }
 
     private User account(Role role) {
         return accounts.create(new NewAccount(uniqueEmail(), "Test", "User", null, role), PASSWORD);
