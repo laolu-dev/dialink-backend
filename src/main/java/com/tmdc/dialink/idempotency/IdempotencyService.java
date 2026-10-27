@@ -89,6 +89,12 @@ public class IdempotencyService {
         records.save(IdempotencyRecord.of(userId, key, requestHash, status, body, clock.instant()));
     }
 
+    /** Deletes every key older than {@link #TTL}, including those of users who never send another keyed request. */
+    @Transactional
+    public int purgeExpired() {
+        return records.deleteAllExpired(clock.instant().minus(TTL));
+    }
+
     /** Keyed fingerprint of a canonical request, as 64 hex characters. */
     public String requestHash(String canonicalRequest) {
         try {

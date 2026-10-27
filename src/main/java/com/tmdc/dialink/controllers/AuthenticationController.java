@@ -9,6 +9,8 @@ import com.tmdc.dialink.auth.AuthDtos.UserResponse;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
 import com.tmdc.dialink.auth.RefreshCookie;
+import com.tmdc.dialink.ratelimit.RateLimiter;
+import com.tmdc.dialink.ratelimit.RateLimiter.Limit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -40,11 +42,14 @@ import java.util.UUID;
 public class AuthenticationController {
 
     private static final int MAX_DEVICE_INFO = 255;
+    private static final String RATE_LIMITED = "Too many attempts; retry after the number of seconds in the Retry-After header";
 
     private final AuthService authService;
+    private final RateLimiter rateLimiter;
 
-    public AuthenticationController(AuthService authService) {
+    public AuthenticationController(AuthService authService, RateLimiter rateLimiter) {
         this.authService = authService;
+        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/signup")
@@ -52,7 +57,9 @@ public class AuthenticationController {
     @ApiResponse(responseCode = "201", description = "Account created")
     @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "409", description = "Email already registered", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public ResponseEntity<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<UserResponse> signup(@Valid @RequestBody SignupRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.SIGNUP_IP, servletRequest.getRemoteAddr());
         UserResponse user = authService.signup(request);
         return ResponseEntity.created(URI.create("/api/v1/users/" + user.id())).body(user);
     }
@@ -61,7 +68,9 @@ public class AuthenticationController {
     @Operation(summary = "Accept an invite and choose a password", description = "Public; the invite token is the credential. Single use. The account can sign in afterwards.")
     @ApiResponse(responseCode = "204", description = "Password set; the account is active")
     @ApiResponse(responseCode = "400", description = "Validation failed, or the invite is invalid, used, revoked or expired", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public ResponseEntity<Void> acceptInvite(@Valid @RequestBody AcceptInviteRequest request) {
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> acceptInvite(@Valid @RequestBody AcceptInviteRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.ACCEPT_INVITE_IP, servletRequest.getRemoteAddr());
         authService.acceptInvite(request.token(), request.password());
         return ResponseEntity.noContent().build();
     }
@@ -72,9 +81,14 @@ public class AuthenticationController {
     @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
     @ApiResponse(responseCode = "200", description = "Signed in")
     @ApiResponse(responseCode = "401", description = "Invalid email or password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request,
                                                @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
-                                               @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client) {
+                                               @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                               HttpServletRequest servletRequest) {
+        // Both count every attempt, before the password is checked, so guessing is slowed either way.
+        rateLimiter.check(Limit.LOGIN_IP, servletRequest.getRemoteAddr());
+        rateLimiter.check(Limit.LOGIN_ACCOUNT, request.email());
         return tokens(authService.login(request, deviceInfo(userAgent)), RefreshCookie.isWebClient(client));
     }
 
@@ -84,10 +98,12 @@ public class AuthenticationController {
     @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
     @ApiResponse(responseCode = "200", description = "New token pair")
     @ApiResponse(responseCode = "401", description = "Refresh token missing, invalid, expired, revoked or reused", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public ResponseEntity<TokenResponse> refresh(@Valid @RequestBody(required = false) RefreshRequest request,
                                                  @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
                                                  @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
                                                  HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.REFRESH_IP, servletRequest.getRemoteAddr());
         boolean web = RefreshCookie.isWebClient(client);
         String token = presentedToken(request, web, servletRequest)
                 .orElseThrow(InvalidRefreshTokenException::new);

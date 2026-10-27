@@ -13,4 +13,8 @@ interface IdempotencyRecordRepository extends JpaRepository<IdempotencyRecord, I
     @Modifying(flushAutomatically = true)
     @Query("delete from IdempotencyRecord r where r.id.userId = :userId and r.createdAt < :cutoff")
     int deleteExpired(@Param("userId") UUID userId, @Param("cutoff") Instant cutoff);
+
+    @Modifying
+    @Query("delete from IdempotencyRecord r where r.createdAt < :cutoff")
+    int deleteAllExpired(@Param("cutoff") Instant cutoff);
 }

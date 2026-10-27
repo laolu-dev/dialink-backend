@@ -11,3 +11,12 @@ logging:
   level:
     org.testcontainers: WARN
     com.github.dockerjava: WARN
+
+# Every test request comes from 127.0.0.1, so per-IP limits would trip across unrelated
+# tests; RateLimitTest sets its own. Per-account limits stay at their defaults.
+dialink:
+  rate-limits:
+    login-per-ip: 100000
+    signup-per-ip: 100000
+    refresh-per-ip: 100000
+    accept-invite-per-ip: 100000
