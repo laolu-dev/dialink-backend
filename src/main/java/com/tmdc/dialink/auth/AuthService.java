@@ -4,20 +4,18 @@ import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
-import com.tmdc.dialink.auth.AuthProblems.EmailAlreadyRegisteredException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
+import com.tmdc.dialink.user.UserAccounts;
 import com.tmdc.dialink.user.UserRepository;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
-import java.time.Clock;
 import java.util.Base64;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,10 +23,10 @@ import java.util.UUID;
 public class AuthService {
 
     private final UserRepository users;
+    private final UserAccounts accounts;
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokens;
     private final RefreshTokenService refreshTokens;
-    private final Clock clock;
 
     /**
      * Hash compared against when the email is unknown, so unknown-email and wrong-password
@@ -36,37 +34,28 @@ public class AuthService {
      */
     private final String dummyHash;
 
-    public AuthService(UserRepository users, PasswordEncoder passwordEncoder, AccessTokenService accessTokens,
-                       RefreshTokenService refreshTokens, Clock clock) {
+    public AuthService(UserRepository users, UserAccounts accounts, PasswordEncoder passwordEncoder,
+                       AccessTokenService accessTokens, RefreshTokenService refreshTokens) {
         this.users = users;
+        this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
-        this.clock = clock;
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
         this.dummyHash = passwordEncoder.encode(Base64.getEncoder().encodeToString(random));
     }
 
+    /** Public signup only ever creates patients (spec 6). */
     @Transactional
     public UserResponse signup(SignupRequest request) {
-        String email = normalizeEmail(request.email());
-        if (users.existsActiveByEmail(email)) {
-            throw new EmailAlreadyRegisteredException();
-        }
-        User user = User.newPatient(email, request.phone(), passwordEncoder.encode(request.password()), clock.instant());
-        try {
-            users.saveAndFlush(user);
-        } catch (DataIntegrityViolationException e) {
-            // Lost a race with a concurrent signup for the same email (ux_users_email).
-            throw new EmailAlreadyRegisteredException();
-        }
+        User user = accounts.create(request.email(), request.phone(), request.password(), Role.PATIENT);
         return new UserResponse(user.getId(), user.getEmail(), user.getRole(), user.getCreatedAt());
     }
 
     @Transactional
     public TokenResponse login(LoginRequest request, String deviceInfo) {
-        Optional<User> candidate = users.findActiveByEmail(normalizeEmail(request.email()));
+        Optional<User> candidate = users.findActiveByEmail(UserAccounts.normalizeEmail(request.email()));
         if (candidate.isEmpty()) {
             passwordEncoder.matches(request.password(), dummyHash);
             throw new InvalidCredentialsException();
@@ -101,9 +90,5 @@ public class AuthService {
     @Transactional
     public void logoutAll(UUID userId) {
         refreshTokens.revokeAll(userId);
-    }
-
-    static String normalizeEmail(String email) {
-        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

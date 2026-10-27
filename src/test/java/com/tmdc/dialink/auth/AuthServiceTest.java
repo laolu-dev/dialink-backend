@@ -2,25 +2,22 @@ package com.tmdc.dialink.auth;
 
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
-import com.tmdc.dialink.auth.AuthProblems.EmailAlreadyRegisteredException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
+import com.tmdc.dialink.user.UserAccounts;
 import com.tmdc.dialink.user.UserRepository;
+import com.tmdc.dialink.user.UserStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -35,6 +32,7 @@ class AuthServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-17T10:00:00Z");
 
     private final UserRepository users = mock(UserRepository.class);
+    private final UserAccounts accounts = mock(UserAccounts.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final AccessTokenService accessTokens = mock(AccessTokenService.class);
     private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
@@ -43,7 +41,17 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         when(encoder.encode(anyString())).thenReturn("$argon2id$dummy");
-        service = new AuthService(users, encoder, accessTokens, refreshTokens, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens);
+    }
+
+    @Test
+    void signupAlwaysCreatesAPatient() {
+        when(accounts.create(any(), any(), any(), any()))
+                .thenReturn(User.newPatient("a@example.com", null, "$argon2id$x", NOW));
+
+        service.signup(new SignupRequest("a@example.com", "long-enough-password", null));
+
+        verify(accounts).create("a@example.com", null, "long-enough-password", Role.PATIENT);
     }
 
     @Test
@@ -69,36 +77,13 @@ class AuthServiceTest {
     @Test
     void inactiveAccountWithCorrectPasswordIsStillInvalidCredentials() {
         User user = User.newPatient("a@example.com", null, "$argon2id$real", NOW);
-        ReflectionTestUtils.setField(user, "status", com.tmdc.dialink.user.UserStatus.SUSPENDED);
+        ReflectionTestUtils.setField(user, "status", UserStatus.SUSPENDED);
         when(users.findActiveByEmail("a@example.com")).thenReturn(Optional.of(user));
         when(encoder.matches("right-password", "$argon2id$real")).thenReturn(true);
 
         assertThatThrownBy(() -> service.login(new LoginRequest("a@example.com", "right-password"), null))
                 .isInstanceOf(InvalidCredentialsException.class);
         verify(accessTokens, never()).issue(any());
-    }
-
-    @Test
-    void signupNormalisesEmailAndAlwaysCreatesAPatient() {
-        when(users.existsActiveByEmail("new@example.com")).thenReturn(false);
-
-        var response = service.signup(new SignupRequest("  New@Example.COM", "long-enough-password", null));
-
-        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
-        verify(users).saveAndFlush(saved.capture());
-        assertThat(saved.getValue().getEmail()).isEqualTo("new@example.com");
-        assertThat(saved.getValue().getRole()).isEqualTo(com.tmdc.dialink.user.Role.PATIENT);
-        assertThat(saved.getValue().getPasswordHash()).isEqualTo("$argon2id$dummy");
-        assertThat(response.email()).isEqualTo("new@example.com");
-    }
-
-    @Test
-    void concurrentDuplicateSignupMapsToConflict() {
-        when(users.existsActiveByEmail(anyString())).thenReturn(false);
-        when(users.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("ux_users_email"));
-
-        assertThatThrownBy(() -> service.signup(new SignupRequest("a@example.com", "long-enough-password", null)))
-                .isInstanceOf(EmailAlreadyRegisteredException.class);
     }
 
     @Test

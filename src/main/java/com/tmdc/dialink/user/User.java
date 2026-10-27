@@ -58,12 +58,17 @@ public class User {
 
     /** Public signup only ever creates patients (spec 6). */
     public static User newPatient(String email, String phone, String passwordHash, Instant now) {
+        return create(email, phone, passwordHash, Role.PATIENT, now);
+    }
+
+    /** Any role; only reachable through {@link UserAccounts}, which admin-only endpoints call for non-patients. */
+    static User create(String email, String phone, String passwordHash, Role role, Instant now) {
         User user = new User();
         user.id = Ids.newId();
         user.email = email;
         user.phone = phone;
         user.passwordHash = passwordHash;
-        user.role = Role.PATIENT;
+        user.role = role;
         user.mfaEnabled = false;
         user.status = UserStatus.ACTIVE;
         user.createdAt = now;

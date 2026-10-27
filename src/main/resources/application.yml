@@ -70,3 +70,8 @@ dialink:
   security:
     jwt-secret: ${JWT_SECRET:}
     phi-encryption-key: ${PHI_ENCRYPTION_KEY:}
+
+  # One-off creation of the first admin (see AdminBootstrap); unset in every deployed environment.
+  bootstrap:
+    admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
