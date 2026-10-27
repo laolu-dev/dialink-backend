@@ -51,7 +51,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V1__core_schema.sql",
                             "V2__appointments_constraints.sql",
                             "V3__app_role_grants.sql",
-                            "V4__provider_time_zone.sql");
+                            "V4__provider_time_zone.sql",
+                            "V5__patient_profiles_rls.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
