@@ -1,6 +1,11 @@
 package com.tmdc.dialink.security;
 
 import com.tmdc.dialink.auth.AccessTokenService;
+import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
+import com.tmdc.dialink.patient.PatientProfileService;
+import com.tmdc.dialink.provider.ProviderDtos.CreateProviderRequest;
+import com.tmdc.dialink.provider.ProviderDtos.ProviderResponse;
+import com.tmdc.dialink.provider.ProviderService;
 import com.tmdc.dialink.support.IntegrationTestBase;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
@@ -28,12 +33,13 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Phase 4 acceptance: every role against every endpoint that exists so far (spec 7), and
+ * Phase 4/5 acceptance: every role against every endpoint that exists so far (spec 7), and
  * IDOR attempts. Appointment rows are added with the appointment endpoints in Phase 6.
  */
 @AutoConfigureMockMvc
@@ -56,13 +62,26 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
     @Autowired
     JsonMapper json;
 
+    @Autowired
+    ProviderService providerService;
+
+    @Autowired
+    PatientProfileService patientProfiles;
+
     /** Caller under test; ANONYMOUS sends no token. */
     enum Caller { ANONYMOUS, PATIENT, PROVIDER, ADMIN }
 
-    enum Endpoint { LIST_USERS, GET_SELF, GET_OTHER_PATIENT, CREATE_USER, LOGOUT_ALL, SIGNUP }
+    enum Endpoint {
+        LIST_USERS, GET_SELF, GET_OTHER_PATIENT, CREATE_USER, LOGOUT_ALL, SIGNUP,
+        PUT_PATIENT_PROFILE, GET_OTHER_PATIENT_PROFILE,
+        LIST_PROVIDERS, GET_PROVIDER, CREATE_PROVIDER_PROFILE, UPDATE_PROVIDER_PROFILE,
+        LIST_SCHEDULES, ADD_SCHEDULE_TO_OWN_PROFILE
+    }
 
     private Map<Caller, User> users;
     private User otherPatient;
+    /** Profile of the PROVIDER caller. */
+    private ProviderResponse providerProfile;
 
     @BeforeEach
     void createCallers() {
@@ -71,6 +90,9 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                 Caller.PROVIDER, account(Role.PROVIDER),
                 Caller.ADMIN, account(Role.ADMIN));
         otherPatient = account(Role.PATIENT);
+        providerProfile = providerProfileFor(users.get(Caller.PROVIDER));
+        patientProfiles.put(new CurrentUser(otherPatient.getId(), Role.PATIENT), otherPatient.getId(),
+                new PatientProfileRequest(null, "female", null, null));
     }
 
     static Stream<Arguments> matrix() {
@@ -81,7 +103,17 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                 row(Endpoint.GET_OTHER_PATIENT,            401,      404,    404,     200),
                 row(Endpoint.CREATE_USER,                  401,      403,    403,     201),
                 row(Endpoint.LOGOUT_ALL,                   401,      204,    204,     204),
-                row(Endpoint.SIGNUP,                       201,      201,    201,     201)
+                row(Endpoint.SIGNUP,                       201,      201,    201,     201),
+                // patient profile of the PATIENT caller (admin acts on it too); providers have no access yet
+                row(Endpoint.PUT_PATIENT_PROFILE,          401,      201,    403,     201),
+                row(Endpoint.GET_OTHER_PATIENT_PROFILE,    401,      404,    403,     200),
+                row(Endpoint.LIST_PROVIDERS,               401,      200,    200,     200),
+                row(Endpoint.GET_PROVIDER,                 401,      200,    200,     200),
+                row(Endpoint.CREATE_PROVIDER_PROFILE,      401,      403,    403,     201),
+                row(Endpoint.UPDATE_PROVIDER_PROFILE,      401,      403,    403,     200),
+                row(Endpoint.LIST_SCHEDULES,               401,      200,    200,     200),
+                // schedule of the PROVIDER caller's own profile
+                row(Endpoint.ADD_SCHEDULE_TO_OWN_PROFILE,  401,      403,    201,     201)
         ).flatMap(s -> s);
     }
 
@@ -107,6 +139,23 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             case LOGOUT_ALL -> post("/api/v1/auth/logout-all");
             case SIGNUP -> post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "password", PASSWORD)));
+            case PUT_PATIENT_PROFILE -> put("/api/v1/users/{id}/patient-profile", users.get(Caller.PATIENT).getId())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("dateOfBirth", "1990-04-17", "address", "1 Test Street")));
+            case GET_OTHER_PATIENT_PROFILE -> get("/api/v1/users/{id}/patient-profile", otherPatient.getId());
+            case LIST_PROVIDERS -> get("/api/v1/providers");
+            case GET_PROVIDER -> get("/api/v1/providers/{id}", providerProfile.id());
+            case CREATE_PROVIDER_PROFILE -> post("/api/v1/providers").contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(providerBody(account(Role.PROVIDER).getId())));
+            case UPDATE_PROVIDER_PROFILE -> put("/api/v1/providers/{id}", providerProfile.id())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("specialty", "Cardiology",
+                            "licenseNumber", "LIC-" + UUID.randomUUID(), "timeZone", "Africa/Lagos")));
+            case LIST_SCHEDULES -> get("/api/v1/providers/{id}/schedules", providerProfile.id());
+            case ADD_SCHEDULE_TO_OWN_PROFILE -> post("/api/v1/providers/{id}/schedules", providerProfile.id())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("dayOfWeek", "MONDAY", "startTime", "09:00",
+                            "endTime", "12:00", "slotMinutes", 30)));
         };
         if (caller != Caller.ANONYMOUS) {
             request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(users.get(caller)));
@@ -234,6 +283,17 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
 
     private User account(Role role) {
         return accounts.create(uniqueEmail(), null, PASSWORD, role);
+    }
+
+    private ProviderResponse providerProfileFor(User provider) {
+        CreateProviderRequest request = new CreateProviderRequest(provider.getId(), "General practice",
+                "LIC-" + UUID.randomUUID(), null, 5, "Africa/Lagos");
+        return providerService.create(new CurrentUser(users.get(Caller.ADMIN).getId(), Role.ADMIN), request);
+    }
+
+    private static Map<String, Object> providerBody(UUID userId) {
+        return Map.of("userId", userId, "specialty", "Dermatology", "licenseNumber", "LIC-" + UUID.randomUUID(),
+                "timeZone", "Africa/Lagos");
     }
 
     private String bearer(User user) {
