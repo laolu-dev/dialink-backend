@@ -50,7 +50,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     .containsExactly(
                             "V1__core_schema.sql",
                             "V2__appointments_constraints.sql",
-                            "V3__app_role_grants.sql");
+                            "V3__app_role_grants.sql",
+                            "V4__provider_time_zone.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
