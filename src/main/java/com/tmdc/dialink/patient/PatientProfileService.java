@@ -1,0 +1,71 @@
+package com.tmdc.dialink.patient;
+
+import com.tmdc.dialink.common.ProblemException;
+import com.tmdc.dialink.common.ResourceNotFoundException;
+import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
+import com.tmdc.dialink.patient.PatientDtos.PatientProfileResponse;
+import com.tmdc.dialink.patient.PatientDtos.Saved;
+import com.tmdc.dialink.security.CurrentUser;
+import com.tmdc.dialink.user.Role;
+import com.tmdc.dialink.user.UserRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Patient profiles: readable and writable by the patient themselves and by admins only.
+ * Anyone else gets the same 404 as for a user that does not exist (spec 7). Providers get
+ * access to their own patients' profiles with appointments in Phase 6.
+ */
+@Service
+public class PatientProfileService {
+
+    private final PatientProfileRepository profiles;
+    private final UserRepository users;
+    private final Clock clock;
+
+    public PatientProfileService(PatientProfileRepository profiles, UserRepository users, Clock clock) {
+        this.profiles = profiles;
+        this.users = users;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    public PatientProfileResponse get(CurrentUser caller, UUID userId) {
+        requireVisiblePatient(caller, userId);
+        return profiles.findByUserId(userId)
+                .map(PatientProfileResponse::of)
+                .orElseThrow(ResourceNotFoundException::new);
+    }
+
+    @Transactional
+    public Saved put(CurrentUser caller, UUID userId, PatientProfileRequest request) {
+        requireVisiblePatient(caller, userId);
+        Instant now = clock.instant();
+        PatientProfile existing = profiles.findByUserId(userId).orElse(null);
+        PatientProfile profile = existing != null ? existing : PatientProfile.create(userId, now);
+        profile.replace(request.dateOfBirth(), request.gender(), request.address(), request.emergencyContact(), now);
+        try {
+            profile = profiles.saveAndFlush(profile);
+        } catch (DataIntegrityViolationException e) {
+            // Lost a race with a concurrent first PUT for the same patient (patient_profiles.user_id is unique).
+            throw ProblemException.conflict("concurrent-update", "Concurrent update",
+                    "The profile was changed by another request. Retry.");
+        }
+        return new Saved(PatientProfileResponse.of(profile), existing == null);
+    }
+
+    /** Ownership before any lookup, so another patient's id costs and looks the same as an unknown id. */
+    private void requireVisiblePatient(CurrentUser caller, UUID userId) {
+        if (!caller.canActOn(userId)) {
+            throw new ResourceNotFoundException();
+        }
+        users.findByIdAndDeletedAtIsNull(userId)
+                .filter(user -> user.getRole() == Role.PATIENT)
+                .orElseThrow(ResourceNotFoundException::new);
+    }
+}
