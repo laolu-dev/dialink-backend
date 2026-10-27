@@ -31,3 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local secrets and CLI state (never commit) ###
+.env
+.env.*
+.vercel/

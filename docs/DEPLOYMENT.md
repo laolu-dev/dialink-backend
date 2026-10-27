@@ -20,42 +20,92 @@ The deployed container has only the least-privileged app role (`DB_USERNAME`). I
 
 ## One-time setup
 
-### 1. Databases
+Each environment has its own Neon project, its own Vercel project and its own secrets. They never share a database, a key or a password.
 
-Create one PostgreSQL 18 database per environment, never shared, each with an owner role and an app role, as described in [DATABASE.md](DATABASE.md). The provider must support `btree_gist`. For prod, it must also sign a BAA (see `OPEN_QUESTIONS.md`).
-
-### 2. Vercel projects
-
-Create two Vercel projects, for example `dialink-dev` and `dialink-prod`. Separate projects keep secrets, domains, logs and access fully isolated. In each project, set these environment variables for the **Production** target, since each project's "production" deployment is that environment:
-
-| Variable | dev project | prod project |
+| | dev | prod |
 | :--- | :--- | :--- |
-| `SPRING_PROFILES_ACTIVE` | `dev` | `prod` |
-| `DB_URL` | dev JDBC URL (with `sslmode=require`) | prod JDBC URL (with `sslmode=require`) |
-| `DB_USERNAME` / `DB_PASSWORD` | dev **app** role | prod **app** role |
-| `JWT_SECRET` | `openssl rand -base64 64` | a different value |
-| `PHI_ENCRYPTION_KEY` | `openssl rand -base64 32` | a different value |
-| `PORT` | `8080` | `8080` |
+| Neon project | `dialink-dev` (Free plan is fine: synthetic data only) | `dialink-prod` (**Scale plan, HIPAA enabled, BAA accepted**) |
+| Vercel project | `dialink-dev` | `dialink-prod` (**Pro plan, BAA accepted**) |
+| GitLab variable scope | `dev` | `production` |
 
-Do not give Vercel the owner credentials.
+### 1. Neon (PostgreSQL 18)
+
+1. Sign up at neon.com directly, **not** through the Vercel Marketplace. The Marketplace integration copies the owner credentials into Vercel, and the deployed app must never have them.
+2. Create the project with **Postgres 18**, region **AWS US East 1 (N. Virginia)** (next to Vercel's default `iad1`), and only the Postgres service turned on. A Neon project's region and major version cannot be changed later.
+3. In the project's **SQL Editor**, create the app role. Generate the password first with `openssl rand -base64 24`:
+
+   ```sql
+   CREATE ROLE dialink_app LOGIN PASSWORD '<generated password>';
+   ```
+
+   Create it **with SQL, not the Neon console**. Console-created roles join `neon_superuser`, which can bypass row security and create roles. `V3` only checks the role's own superuser/bypass-RLS flags, not that membership, so this step matters. Keep the password in your password manager.
+4. Note the two `neondb_owner` connection strings under **Connect**: **direct** (pooling off) for migrations, and **pooled** (pooling on, host contains `-pooler`) for the app.
+
+### 2. Vercel
+
+Create the project (`npx vercel@62.1.0 project add dialink-dev`). Keep **Settings → Functions → Function Region** on **Washington, D.C. (`iad1`)**, matching Neon's N. Virginia region. Collect:
+
+- the **Project ID** (Project Settings → General)
+- the **Team ID** (Team Settings → General)
+- a **token** (Account Settings → Tokens, scoped to the team, with an expiry)
 
 Testers' mobile builds need to reach the dev API, so do not enable Vercel Deployment Protection on it unless the app can send the bypass header.
 
-### 3. GitLab CI/CD variables
+### 3. Variables: run the setup script
 
-Go to **Settings → CI/CD → Variables**. Mark every variable **Protected** and **Masked**. Protected variables are exposed only to the protected `dev` and `main` branches, never to feature-branch or MR pipelines.
+With `npx vercel@62.1.0 login` and `glab auth login` done, run:
 
-| Key | Environment scope | Value |
-| :--- | :--- | :--- |
-| `VERCEL_TOKEN` | All | Vercel access token, scoped to the team |
-| `VERCEL_ORG_ID` | All | Vercel team ID |
-| `VERCEL_PROJECT_ID` | `dev` | ID of `dialink-dev` |
-| `VERCEL_PROJECT_ID` | `production` | ID of `dialink-prod` |
-| `FLYWAY_URL` | `dev` / `production` | that environment's JDBC URL |
-| `FLYWAY_USER` / `FLYWAY_PASSWORD` | `dev` / `production` | that environment's **owner** role |
-| `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` | `dev` / `production` | that environment's app role name |
+```bash
+scripts/setup-environment.sh dev
+```
 
-Enter secret values only in GitLab's UI or your own terminal. Never commit them, and never paste them into chat or issues.
+It asks for the two Neon connection strings, the app-role password, the Vercel project ID and (on the first run) the Vercel token and team ID. Secret input is hidden and passed to the CLIs on stdin, so nothing is echoed, saved to shell history or written to disk. `DRY_RUN=1` shows what it would set without changing anything.
+
+**Vercel project (runtime, app role only):**
+
+| Variable | Value |
+| :--- | :--- |
+| `SPRING_PROFILES_ACTIVE` | `dev` / `prod` |
+| `PORT` | `8080` |
+| `DB_URL` | pooled host, `jdbc:postgresql://<host>/neondb?sslmode=require` |
+| `DB_USERNAME` / `DB_PASSWORD` | `dialink_app` and its password |
+| `JWT_SECRET` | dev: generated by the script; prod: from the password manager |
+| `PHI_ENCRYPTION_KEY` | dev: generated by the script; prod: from the password manager |
+
+**GitLab CI/CD variables (migrations, all Protected):**
+
+| Key | Scope | Value | Masked |
+| :--- | :--- | :--- | :--- |
+| `VERCEL_TOKEN` | All | Vercel token | yes |
+| `VERCEL_ORG_ID` | All | Vercel team ID | yes |
+| `VERCEL_PROJECT_ID` | `dev` / `production` | that environment's Vercel project ID | yes |
+| `FLYWAY_URL` | `dev` / `production` | direct host, `jdbc:postgresql://<host>/neondb?sslmode=require` | no* |
+| `FLYWAY_USER` | `dev` / `production` | `neondb_owner` | no |
+| `FLYWAY_PASSWORD` | `dev` / `production` | owner password | yes |
+| `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` | `dev` / `production` | `dialink_app` | no |
+
+\*GitLab cannot mask values containing `?`; the URL is not a secret, and Protected keeps it out of feature-branch pipelines.
+
+The owner credentials go to GitLab only; the app role goes to Vercel only. Never paste secrets into chat, issues or commits.
+
+## Production: deferred until funded
+
+Prod requires paid plans (HIPAA-covered Neon, Vercel Pro) that are not in place yet. Until they are:
+
+- **No real patient data anywhere.** Dev holds synthetic test accounts only, and testers must not enter real health information.
+- **Do not merge `dev` into `main`.** Without the `production` variables, `migrate_prod` and `deploy_prod` fail, so nothing half-configured can go live by accident.
+- The empty `dialink-prod` Vercel project can stay as it is; do not add variables to it yet.
+
+When funding is in place, in this order:
+
+1. **Neon:** upgrade the organization to **Scale**, enable HIPAA in the organization settings, and accept the BAA ([Neon HIPAA](https://neon.com/docs/security/hipaa)). Keep dev in a separate free organization so prod's access list and billing stay separate.
+2. **Neon:** create `dialink-prod` exactly as in step 1 above (Postgres 18, N. Virginia, app role created with SQL). Set point-in-time recovery to the longest window the plan allows (at least 7 days); the overall retention period is a legal decision (`OPEN_QUESTIONS.md` #5).
+3. **Vercel:** move the team to **Pro** and accept the BAA.
+4. **Secrets:** generate the prod `JWT_SECRET` (`openssl rand -base64 64`) and `PHI_ENCRYPTION_KEY` (`openssl rand -base64 32`) **into your password manager first**, with a backup. Losing the PHI key makes encrypted patient data unrecoverable.
+5. **Accounts:** enable two-factor authentication on Neon, Vercel, GitLab and the password manager. Keep prod access to the smallest possible group.
+6. **Variables:** `scripts/setup-environment.sh production`.
+7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to `dialink-prod`, and the open legal questions answered.
+8. **Release:** open a merge request from `dev` into `main`.
 
 ## Runtime notes
 
