@@ -7,12 +7,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface ProviderScheduleRepository extends JpaRepository<ProviderSchedule, UUID> {
 
     Page<ProviderSchedule> findAllByProviderId(UUID providerId, Pageable pageable);
+
+    List<ProviderSchedule> findAllByProviderId(UUID providerId);
 
     Optional<ProviderSchedule> findByIdAndProviderId(UUID id, UUID providerId);
 

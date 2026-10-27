@@ -40,11 +40,10 @@ public class PatientProfileController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
-    @Operation(summary = "Get a patient's profile", description = "The patient themselves or an admin. Date of birth, address and emergency contact are encrypted at rest.")
+    @PreAuthorize("hasAnyRole('PATIENT','PROVIDER','ADMIN')")
+    @Operation(summary = "Get a patient's profile", description = "The patient themselves, an admin, or a provider the patient has a (not cancelled) appointment with. Date of birth, address and emergency contact are encrypted at rest.")
     @ApiResponse(responseCode = "200", description = "The profile")
     @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "403", description = "Providers have no access to patient profiles yet", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "404", description = "No such patient or profile, or not yours to see", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public PatientProfileResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID userId) {
         return service.get(CurrentUser.from(jwt), userId);

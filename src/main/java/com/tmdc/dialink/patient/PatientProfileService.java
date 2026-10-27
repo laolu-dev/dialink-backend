@@ -1,5 +1,6 @@
 package com.tmdc.dialink.patient;
 
+import com.tmdc.dialink.appointment.AppointmentRepository;
 import com.tmdc.dialink.common.ProblemException;
 import com.tmdc.dialink.common.ResourceNotFoundException;
 import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
@@ -17,26 +18,34 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Patient profiles: readable and writable by the patient themselves and by admins only.
- * Anyone else gets the same 404 as for a user that does not exist (spec 7). Providers get
- * access to their own patients' profiles with appointments in Phase 6.
+ * Patient profiles: readable and writable by the patient themselves and by admins. A provider
+ * may read (never write) the profile of a patient who has an appointment with them that is
+ * not cancelled or deleted (OPEN_QUESTIONS #21). Anyone else gets the same 404 as for a user
+ * that does not exist (spec 7).
  */
 @Service
 public class PatientProfileService {
 
     private final PatientProfileRepository profiles;
     private final UserRepository users;
+    private final AppointmentRepository appointments;
     private final Clock clock;
 
-    public PatientProfileService(PatientProfileRepository profiles, UserRepository users, Clock clock) {
+    public PatientProfileService(PatientProfileRepository profiles, UserRepository users,
+                                 AppointmentRepository appointments, Clock clock) {
         this.profiles = profiles;
         this.users = users;
+        this.appointments = appointments;
         this.clock = clock;
     }
 
     @Transactional(readOnly = true)
     public PatientProfileResponse get(CurrentUser caller, UUID userId) {
-        requireVisiblePatient(caller, userId);
+        if (caller.role() == Role.PROVIDER && appointments.hasCareRelationship(caller.id(), userId)) {
+            requirePatient(userId);
+        } else {
+            requireVisiblePatient(caller, userId);
+        }
         return profiles.findByUserId(userId)
                 .map(PatientProfileResponse::of)
                 .orElseThrow(ResourceNotFoundException::new);
@@ -64,6 +73,10 @@ public class PatientProfileService {
         if (!caller.canActOn(userId)) {
             throw new ResourceNotFoundException();
         }
+        requirePatient(userId);
+    }
+
+    private void requirePatient(UUID userId) {
         users.findByIdAndDeletedAtIsNull(userId)
                 .filter(user -> user.getRole() == Role.PATIENT)
                 .orElseThrow(ResourceNotFoundException::new);

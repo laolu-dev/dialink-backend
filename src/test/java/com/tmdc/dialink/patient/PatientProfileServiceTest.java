@@ -1,5 +1,6 @@
 package com.tmdc.dialink.patient;
 
+import com.tmdc.dialink.appointment.AppointmentRepository;
 import com.tmdc.dialink.common.ResourceNotFoundException;
 import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
 import com.tmdc.dialink.security.CurrentUser;
@@ -12,6 +13,7 @@ import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -25,7 +27,8 @@ class PatientProfileServiceTest {
 
     private final PatientProfileRepository profiles = mock(PatientProfileRepository.class);
     private final UserRepository users = mock(UserRepository.class);
-    private final PatientProfileService service = new PatientProfileService(profiles, users, Clock.systemUTC());
+    private final AppointmentRepository appointments = mock(AppointmentRepository.class);
+    private final PatientProfileService service = new PatientProfileService(profiles, users, appointments, Clock.systemUTC());
 
     private final PatientProfileRequest request = new PatientProfileRequest(null, "female", null, null);
 
@@ -40,9 +43,29 @@ class PatientProfileServiceTest {
     }
 
     @Test
-    void providersCannotReachPatientProfilesThroughTheService() {
+    void aProviderWithoutAnAppointmentWithThePatientGets404() {
         CurrentUser provider = new CurrentUser(UUID.randomUUID(), Role.PROVIDER);
-        assertThatThrownBy(() -> service.get(provider, UUID.randomUUID())).isInstanceOf(ResourceNotFoundException.class);
+        UUID patient = UUID.randomUUID();
+        when(appointments.hasCareRelationship(provider.id(), patient)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.get(provider, patient)).isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(users, profiles);
+    }
+
+    @Test
+    void aTreatingProviderReadsTheProfileButNeverWritesIt() {
+        CurrentUser provider = new CurrentUser(UUID.randomUUID(), Role.PROVIDER);
+        UUID patient = UUID.randomUUID();
+        User account = mock(User.class);
+        when(account.getRole()).thenReturn(Role.PATIENT);
+        when(users.findByIdAndDeletedAtIsNull(patient)).thenReturn(Optional.of(account));
+        when(appointments.hasCareRelationship(provider.id(), patient)).thenReturn(true);
+        PatientProfile profile = PatientProfile.create(patient, java.time.Instant.now());
+        when(profiles.findByUserId(patient)).thenReturn(Optional.of(profile));
+
+        assertThat(service.get(provider, patient).userId()).isEqualTo(patient);
+        assertThatThrownBy(() -> service.put(provider, patient, request)).isInstanceOf(ResourceNotFoundException.class);
+        verify(profiles, never()).saveAndFlush(any());
     }
 
     @Test

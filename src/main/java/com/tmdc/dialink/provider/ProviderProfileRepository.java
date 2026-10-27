@@ -24,12 +24,14 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
             countQuery = "select count(p) from ProviderProfile p where " + BOOKABLE)
     Page<ProviderProfile> findAllBookable(Pageable pageable);
 
-    /** Serialises schedule changes for one provider, so overlap checks cannot race. */
+    /** Serialises schedule changes and bookings for one provider, so overlap checks cannot race or deadlock. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from ProviderProfile p where p.id = :id")
     Optional<ProviderProfile> findForUpdate(@Param("id") UUID id);
 
     boolean existsByUserId(UUID userId);
+
+    Optional<ProviderProfile> findByUserId(UUID userId);
 
     boolean existsByLicenseNumberAndIdNot(String licenseNumber, UUID id);
 
