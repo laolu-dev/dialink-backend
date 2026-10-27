@@ -1,5 +1,6 @@
 package com.tmdc.dialink.auth;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.tmdc.dialink.user.Role;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
@@ -54,7 +55,8 @@ public final class AuthDtos {
         }
     }
 
-    public record RefreshRequest(@NotBlank @Size(max = 128) String refreshToken) {
+    /** {@code refreshToken} may be omitted by web clients, whose token is in the refresh cookie. */
+    public record RefreshRequest(@Size(max = 128) String refreshToken) {
         @Override
         public String toString() {
             return "RefreshRequest[***]";
@@ -65,12 +67,18 @@ public final class AuthDtos {
             String accessToken,
             String tokenType,
             long expiresIn,
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            @Schema(description = "Omitted for web clients (X-Dialink-Client: web): it is set as an HttpOnly cookie instead")
             String refreshToken,
             long refreshExpiresIn
     ) {
         static TokenResponse bearer(String accessToken, String refreshToken) {
             return new TokenResponse(accessToken, "Bearer", AccessTokenService.TTL.toSeconds(),
                     refreshToken, RefreshTokenService.TTL.toSeconds());
+        }
+
+        public TokenResponse withoutRefreshToken() {
+            return new TokenResponse(accessToken, tokenType, expiresIn, null, refreshExpiresIn);
         }
 
         @Override

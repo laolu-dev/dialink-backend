@@ -6,13 +6,18 @@ import com.tmdc.dialink.auth.AuthDtos.RefreshRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
+import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
+import com.tmdc.dialink.auth.RefreshCookie;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ProblemDetail;
@@ -26,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -61,29 +67,48 @@ public class AuthenticationController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Sign in and receive an access token (15 min) and refresh token (14 days)", description = "Public.")
+    @Operation(summary = "Sign in and receive an access token (15 min) and refresh token (14 days)",
+            description = "Public. Web clients send X-Dialink-Client: web and receive the refresh token as an HttpOnly cookie instead of in the body.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
     @ApiResponse(responseCode = "200", description = "Signed in")
     @ApiResponse(responseCode = "401", description = "Invalid email or password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public TokenResponse login(@Valid @RequestBody LoginRequest request,
-                               @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
-        return authService.login(request, deviceInfo(userAgent));
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request,
+                                               @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                               @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client) {
+        return tokens(authService.login(request, deviceInfo(userAgent)), RefreshCookie.isWebClient(client));
     }
 
     @PostMapping("/refresh")
-    @Operation(summary = "Exchange a refresh token for a new token pair", description = "Public. The presented refresh token is revoked (rotation). Re-using a rotated token revokes all of the user's sessions.")
+    @Operation(summary = "Exchange a refresh token for a new token pair",
+            description = "Public. The presented refresh token is revoked (rotation). Re-using a rotated token revokes all of the user's sessions. Web clients (X-Dialink-Client: web) may omit the body; their refresh cookie is used and replaced.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
     @ApiResponse(responseCode = "200", description = "New token pair")
-    @ApiResponse(responseCode = "401", description = "Refresh token invalid, expired, revoked or reused", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request,
-                                 @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
-        return authService.refresh(request.refreshToken(), deviceInfo(userAgent));
+    @ApiResponse(responseCode = "401", description = "Refresh token missing, invalid, expired, revoked or reused", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<TokenResponse> refresh(@Valid @RequestBody(required = false) RefreshRequest request,
+                                                 @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                                 @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                                 HttpServletRequest servletRequest) {
+        boolean web = RefreshCookie.isWebClient(client);
+        String token = presentedToken(request, web, servletRequest)
+                .orElseThrow(InvalidRefreshTokenException::new);
+        return tokens(authService.refresh(token, deviceInfo(userAgent)), web);
     }
 
     @PostMapping("/logout")
-    @Operation(summary = "Revoke the given refresh token", description = "Public; possession of the refresh token is the credential. Idempotent.")
+    @Operation(summary = "Revoke the given refresh token",
+            description = "Public; possession of the refresh token is the credential. Idempotent. Web clients may omit the body; their refresh cookie is revoked and cleared.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
     @ApiResponse(responseCode = "204", description = "Revoked (or already invalid)")
-    public ResponseEntity<Void> logout(@Valid @RequestBody RefreshRequest request) {
-        authService.logout(request.refreshToken());
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<Void> logout(@Valid @RequestBody(required = false) RefreshRequest request,
+                                       @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                       HttpServletRequest servletRequest) {
+        boolean web = RefreshCookie.isWebClient(client);
+        presentedToken(request, web, servletRequest).ifPresent(authService::logout);
+        ResponseEntity.HeadersBuilder<?> response = ResponseEntity.noContent();
+        if (web) {
+            response.header(HttpHeaders.SET_COOKIE, RefreshCookie.clear().toString());
+        }
+        return response.build();
     }
 
     @PostMapping("/logout-all")
@@ -93,6 +118,23 @@ public class AuthenticationController {
     public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal Jwt jwt) {
         authService.logoutAll(UUID.fromString(jwt.getSubject()));
         return ResponseEntity.noContent().build();
+    }
+
+    /** The body token wins; the cookie is only read when the caller identifies as the web client (CSRF guard). */
+    private static Optional<String> presentedToken(RefreshRequest request, boolean web, HttpServletRequest servletRequest) {
+        if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
+            return Optional.of(request.refreshToken());
+        }
+        return web ? RefreshCookie.read(servletRequest) : Optional.empty();
+    }
+
+    private static ResponseEntity<TokenResponse> tokens(TokenResponse tokens, boolean web) {
+        if (!web) {
+            return ResponseEntity.ok(tokens);
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, RefreshCookie.issue(tokens.refreshToken()).toString())
+                .body(tokens.withoutRefreshToken());
     }
 
     private static String deviceInfo(String userAgent) {
