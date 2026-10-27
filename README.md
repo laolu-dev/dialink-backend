@@ -19,7 +19,7 @@ Welcome to the backend repository for Dialink. This application provides the API
 | :--- | :--- | :--- |
 | Framework | Spring Boot | 4.1.1 |
 | Language | Java | 21 |
-| Database | PostgreSQL | 16 |
+| Database | PostgreSQL | 18 |
 | Build Tool | Maven (via `./mvnw`) | 3.10.0 |
 | Testing | JUnit 5, Mockito, Testcontainers | Testcontainers 2.0.5 |
 
@@ -174,7 +174,7 @@ The project includes unit and integration tests for service and controller logic
 
 ### Running Tests
 
-Tests run against a real PostgreSQL 16 container via Testcontainers, so Docker must be running. The build requires JDK 21 (enforced).
+Tests run against a real PostgreSQL 18 container via Testcontainers, so Docker must be running. The build requires JDK 21 (enforced).
 
 ```bash
 ./mvnw test

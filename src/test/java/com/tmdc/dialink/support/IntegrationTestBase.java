@@ -11,7 +11,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * Boots the full application against a real PostgreSQL 16 container (never H2).
+ * Boots the full application against a real PostgreSQL 18 container (never H2).
  * One container is shared across all test classes; secrets are random per JVM run.
  */
 @SpringBootTest
@@ -23,7 +23,7 @@ public abstract class IntegrationTestBase {
     public static final String APP_ROLE_PASSWORD = "dialink_app_test_only";
 
     @ServiceConnection
-    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine")
+    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine")
             .withInitScript("db/test-roles.sql");
 
     private static final String JWT_SECRET = randomBase64(64);

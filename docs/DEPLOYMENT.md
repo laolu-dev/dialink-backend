@@ -6,7 +6,7 @@ The backend runs on Vercel as a container (`Dockerfile.vercel` + `vercel.json`).
 
 | Trigger | Jobs |
 | :--- | :--- |
-| Merge request | `test` (full suite against PostgreSQL 16 via Testcontainers), `build_image`, `trivy_image` (OS packages and bundled jars), `trivy_repo` (secrets, Dockerfile misconfiguration), GitLab Secret Detection and SAST |
+| Merge request | `test` (full suite against PostgreSQL 18 via Testcontainers), `build_image`, `trivy_image` (OS packages and bundled jars), `trivy_repo` (secrets, Dockerfile misconfiguration), GitLab Secret Detection and SAST |
 | Push to `dev` (merged MR) | all of the above → `migrate_dev` → `deploy_dev` |
 | Push to `main` (merged MR) | all of the above → `migrate_prod` → `deploy_prod` |
 
@@ -22,7 +22,7 @@ The deployed container has only the least-privileged app role (`DB_USERNAME`). I
 
 ### 1. Databases
 
-Create one PostgreSQL 16 database per environment, never shared, each with an owner role and an app role, as described in [DATABASE.md](DATABASE.md). The provider must support `btree_gist`. For prod, it must also sign a BAA (see `OPEN_QUESTIONS.md`).
+Create one PostgreSQL 18 database per environment, never shared, each with an owner role and an app role, as described in [DATABASE.md](DATABASE.md). The provider must support `btree_gist`. For prod, it must also sign a BAA (see `OPEN_QUESTIONS.md`).
 
 ### 2. Vercel projects
 

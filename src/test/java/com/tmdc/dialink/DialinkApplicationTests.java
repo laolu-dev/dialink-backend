@@ -17,7 +17,7 @@ class DialinkApplicationTests extends IntegrationTestBase {
     Environment environment;
 
     @Test
-    void bootsAgainstPostgres16WithFlywayAndSchemaValidation() {
+    void bootsAgainstPostgres18WithFlywayAndSchemaValidation() {
         assertThat(flyway.info()).isNotNull();
         assertThat(environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
         assertThat(environment.getProperty("spring.jpa.open-in-view")).isEqualTo("false");
