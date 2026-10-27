@@ -51,7 +51,7 @@ V3 fails the migration if the app role does not exist or is a superuser.
 
 ## Field-level encryption
 
-`patient_profiles.date_of_birth`, `address_encrypted` and `emergency_contact` (and `appointments.reason` from Phase 6) are encrypted by the application before they reach the database (spec 5.3):
+`patient_profiles.date_of_birth`, `address_encrypted`, `emergency_contact` and `appointments.reason` are encrypted by the application before they reach the database (spec 5.3):
 
 - AES-256-GCM with a random 96-bit nonce per value, key from `PHI_ENCRYPTION_KEY`.
 - Stored as `key version (1 byte) || nonce (12) || ciphertext || tag (16)`. Equal values encrypt differently, so they cannot be matched or searched in SQL.
@@ -62,8 +62,9 @@ V3 fails the migration if the app role does not exist or is a superuser.
 
 Spec section 7 suggests RLS on `appointments` and `patient_profiles` as defense in depth. Service-layer ownership checks remain the primary control; RLS catches a check that is missing or wrong.
 
-- **`patient_profiles` (V5):** a row is visible and writable only when `dialink.user_id` is its patient, or `dialink.role` is `ADMIN`.
+- **`patient_profiles` (V5, V8):** a row is visible and writable only when `dialink.user_id` is its patient, or `dialink.role` is `ADMIN`. A `PROVIDER` may also read (not write) it while the patient has an appointment with them that is neither cancelled nor deleted.
+- **`appointments` (V8):** visible and updatable by its patient, its provider (through `provider_profiles.user_id`) and admins. Inserts only by the patient themselves or an admin. Constraints ignore RLS, so the double-booking exclusion constraint still sees appointments the caller cannot.
 - **How the caller is set:** `RowSecurityTransactionManager` replaces Boot's transaction manager. At the start of every transaction it runs `set_config('dialink.user_id', ?, true)` and `set_config('dialink.role', ?, true)` from the validated access token. `true` makes them transaction-local (the same as `SET LOCAL`), so they end with the transaction and never reach the next user of a pooled connection, which is also what Neon's transaction-mode pooler requires.
 - **No token, no rows:** outside a request (startup, the admin bootstrap) both settings are empty and the policy hides every row.
-- Only the app role is subject to RLS. The schema owner bypasses it, which is why the integration tests check the policy over a separate connection as `dialink_app` (`RowSecurityTest`).
-- `appointments` follows in Phase 6.
+- Only the app role is subject to RLS. The schema owner bypasses it, which is why the integration tests check the policies over a separate connection as `dialink_app` (`RowSecurityTest`, `AppointmentRowSecurityTest`).
+- `appointment_audit_log` has no RLS: the app can only insert and read it (grants), no endpoint reads it yet, and a trigger blocks changes for everyone.

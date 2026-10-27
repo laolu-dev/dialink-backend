@@ -153,7 +153,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `PATCH` | `/api/v1/users/{id}` | yourself (name, phone); admin: anyone | live |
 | `POST` | `/api/v1/users` | admin: invites an account of any role (the only way to create providers and admins) | live |
 | `POST` | `/api/v1/users/{id}/invite` | admin: new invite link for an account that has not accepted yet | live |
-| `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin | live |
+| `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, a provider they have an appointment with (not cancelled), admin | live |
 | `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
 | `GET` | `/api/v1/providers` | any signed-in user (bookable providers only) | live |
 | `GET` | `/api/v1/providers/{id}` | any signed-in user; license and NPI shown to admin and the provider only | live |
@@ -163,15 +163,28 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/providers/{id}/schedules` | that provider, admin | live |
 | `PUT` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
 | `DELETE` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
-| `POST` | `/api/v1/appointments` | patient (as themselves), admin | Phase 6 |
-| `GET` | `/api/v1/appointments` | admin | Phase 6 |
-| `GET` | `/api/v1/appointments/user/{userId}` | own appointments; admin: anyone | Phase 6 |
-| `PATCH` | `/api/v1/appointments/{id}/confirm` | the appointment's provider, admin | Phase 6 |
-| `DELETE` | `/api/v1/appointments/{id}` | own and still `REQUESTED`; admin | Phase 6 |
+| `POST` | `/api/v1/appointments` | patient (as themselves), admin (for a named patient); accepts `Idempotency-Key` | live |
+| `GET` | `/api/v1/appointments` | admin | live |
+| `GET` | `/api/v1/appointments/user/{userId}` | yourself (a patient's bookings, or a provider's appointments); admin: anyone | live |
+| `GET` | `/api/v1/appointments/{id}` | its patient, its provider, admin | live |
+| `PATCH` | `/api/v1/appointments/{id}/confirm` | its provider, admin | live |
+| `PATCH` | `/api/v1/appointments/{id}/cancel` | its patient, its provider, admin | live |
+| `PATCH` | `/api/v1/appointments/{id}/complete` | its provider, admin (once started) | live |
+| `PATCH` | `/api/v1/appointments/{id}/no-show` | its provider, admin (once started) | live |
+| `DELETE` | `/api/v1/appointments/{id}` | its patient while still `REQUESTED`; admin (soft delete) | live |
 
 A resource that belongs to someone else returns **404**, exactly like one that does not exist, so ids cannot be probed. The exception is a provider's schedule: providers are publicly listed, so changing someone else's schedule is a plain **403**.
 
 Patient date of birth, address and emergency contact are encrypted in the database (see [docs/DATABASE.md](docs/DATABASE.md)). Schedule windows are weekly local times in the provider's `timeZone` (an IANA id such as `Africa/Lagos`); overlapping windows on the same day are rejected with 409. List endpoints take `page` and `size` (maximum 100) and return `{ items, page, size, totalElements }`.
+
+### Appointments
+
+- **Booking:** `POST /api/v1/appointments` with `{ "providerId", "startTime", "reason"? }` (admins add `"patientId"`). `startTime` is ISO-8601 with an offset and must be a slot on the provider's schedule: inside a window for that weekday, in the provider's `timeZone`, on the grid (window start plus whole slots). The end time is the start plus the window's `slotMinutes`. The reason is encrypted at rest. Errors: `422` for a start in the past (`start-in-past`), off the schedule (`outside-schedule`) or an unknown provider; `409 slot-unavailable` if the slot is taken.
+- **No double booking:** a database exclusion constraint lets only one active (`REQUESTED` or `CONFIRMED`) appointment hold a provider's time. Twenty simultaneous bookings of one slot produce one `201` and nineteen `409`s (`AppointmentConcurrencyTest`, run 20 times per build).
+- **Retries:** send `Idempotency-Key: <uuid>` on `POST /api/v1/appointments`. Repeating the same request with the same key within 24 hours returns the original appointment with `201` and `Idempotent-Replayed: true` instead of booking twice. The same key with a different request is `422 idempotency-key-reused`. A request that failed stores nothing, so it can simply be retried.
+- **Lifecycle:** `REQUESTED → CONFIRMED → COMPLETED`, `REQUESTED → CANCELLED`, `CONFIRMED → CANCELLED`, `CONFIRMED → NO_SHOW`. Anything else is `409 invalid-transition`. Completed and no-show need the start time to have passed. `DELETE` hides the appointment and cancels it if still active; patients may only delete a `REQUESTED` one (cancel a confirmed one instead).
+- **Audit:** every status change, and every delete, writes a row to `appointment_audit_log` (old and new status, who, when, request id, client IP) in the same transaction. The table is append-only in the database.
+- Lists are newest start time first and leave out deleted appointments.
 
 ### Authentication
 
