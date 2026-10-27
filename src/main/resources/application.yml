@@ -59,6 +59,21 @@ logging:
     format:
       console: ecs
 
+# Only health and info are public (no details); metrics need an admin token (SecurityConfig).
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+
 # Secure by default: API docs are enabled only by the local and dev profiles.
 springdoc:
   api-docs:
@@ -77,6 +92,12 @@ dialink:
     admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
     admin-first-name: ${BOOTSTRAP_ADMIN_FIRST_NAME:}
     admin-last-name: ${BOOTSTRAP_ADMIN_LAST_NAME:}
+
+  # Browser origins of the admin/provider web apps, comma-separated (https only; never "*").
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+
+  # Public auth endpoint limits per window (RateLimitProperties); defaults are in code.
 
   # The admin/provider web app. Invite links point at <base-url>/accept-invite.
   web:
