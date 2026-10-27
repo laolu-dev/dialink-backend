@@ -71,7 +71,7 @@
             <version>${bouncycastle.version}</version>
         </dependency>
 
-        <!-- UUIDv7 primary keys (PostgreSQL 16 has no native uuidv7()) -->
+        <!-- UUIDv7 primary keys, generated in the application so ids are known before insert (spec 5.1) -->
         <dependency>
             <groupId>com.github.f4b6a3</groupId>
             <artifactId>uuid-creator</artifactId>

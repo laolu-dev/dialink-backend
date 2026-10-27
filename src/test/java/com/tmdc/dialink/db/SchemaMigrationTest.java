@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Verifies the Flyway schema against PostgreSQL 16: structure via the system catalog,
+ * Verifies the Flyway schema against PostgreSQL 18: structure via the system catalog,
  * and the guarantees that matter (no double-booking, append-only audit, least privilege)
  * by exercising them directly.
  */
