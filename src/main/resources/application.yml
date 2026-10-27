@@ -75,3 +75,13 @@ dialink:
   bootstrap:
     admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
     admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+    admin-first-name: ${BOOTSTRAP_ADMIN_FIRST_NAME:}
+    admin-last-name: ${BOOTSTRAP_ADMIN_LAST_NAME:}
+
+  # The admin/provider web app. Invite links point at <base-url>/accept-invite.
+  web:
+    base-url: ${WEB_BASE_URL:}
+
+  # How invite emails are sent: "none" returns the link to the admin instead (until SES).
+  email:
+    provider: ${EMAIL_PROVIDER:none}

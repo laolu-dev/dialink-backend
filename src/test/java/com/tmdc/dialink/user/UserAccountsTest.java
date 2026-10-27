@@ -31,7 +31,7 @@ class UserAccountsTest {
         when(encoder.encode("long-enough-password")).thenReturn("$argon2id$hash");
         when(users.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        User user = accounts.create("  Dr.Ada@Example.COM ", null, "long-enough-password", Role.PROVIDER);
+        User user = accounts.create(new NewAccount("  Dr.Ada@Example.COM ", "Test", "User", null, Role.PROVIDER), "long-enough-password");
 
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
         verify(users).saveAndFlush(saved.capture());
@@ -45,7 +45,7 @@ class UserAccountsTest {
     void existingEmailIsAConflict() {
         when(users.existsActiveByEmail("a@example.com")).thenReturn(true);
 
-        assertThatThrownBy(() -> accounts.create("A@example.com", null, "long-enough-password", Role.PATIENT))
+        assertThatThrownBy(() -> accounts.create(new NewAccount("A@example.com", "Test", "User", null, Role.PATIENT), "long-enough-password"))
                 .isInstanceOf(EmailAlreadyRegisteredException.class);
         verify(users, never()).saveAndFlush(any());
     }
@@ -55,7 +55,7 @@ class UserAccountsTest {
         when(encoder.encode(anyString())).thenReturn("$argon2id$hash");
         when(users.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("ux_users_email"));
 
-        assertThatThrownBy(() -> accounts.create("a@example.com", null, "long-enough-password", Role.PATIENT))
+        assertThatThrownBy(() -> accounts.create(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "long-enough-password"))
                 .isInstanceOf(EmailAlreadyRegisteredException.class);
     }
 }

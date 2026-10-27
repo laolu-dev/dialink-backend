@@ -52,7 +52,9 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V2__appointments_constraints.sql",
                             "V3__app_role_grants.sql",
                             "V4__provider_time_zone.sql",
-                            "V5__patient_profiles_rls.sql");
+                            "V5__patient_profiles_rls.sql",
+                            "V6__user_names.sql",
+                            "V7__account_invites.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
@@ -65,7 +67,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     String.class);
             assertThat(tables).containsExactlyInAnyOrder(
                     "users", "patient_profiles", "provider_profiles", "provider_schedules",
-                    "appointments", "appointment_audit_log", "refresh_tokens", "idempotency_keys");
+                    "appointments", "appointment_audit_log", "refresh_tokens", "idempotency_keys",
+                    "account_invites");
         }
 
         @Test
@@ -96,7 +99,9 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "appointment_audit_log.changed_by -> users",
                     "refresh_tokens.user_id -> users",
                     "refresh_tokens.replaced_by -> refresh_tokens",
-                    "idempotency_keys.user_id -> users");
+                    "idempotency_keys.user_id -> users",
+                    "account_invites.user_id -> users",
+                    "account_invites.created_by -> users");
         }
 
         @Test
@@ -131,7 +136,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "provider_profiles(license_number)",
                     "provider_profiles(npi_number)",
                     "refresh_tokens(token_hash)",
-                    "idempotency_keys(key,user_id)");
+                    "idempotency_keys(key,user_id)",
+                    "account_invites(token_hash)");
 
             String emailIndex = jdbc.queryForObject(
                     "SELECT indexdef FROM pg_indexes WHERE indexname = 'ux_users_email'", String.class);
@@ -176,6 +182,15 @@ class SchemaMigrationTest extends IntegrationTestBase {
 
     @Nested
     class Constraints {
+
+        @Test
+        void onlyInvitedAccountsMayLackAPassword() {
+            String sql = "INSERT INTO users (id, email, password_hash, role, status) VALUES (?, ?, NULL, 'PROVIDER', ?)";
+            jdbc.update(sql, UUID.randomUUID(), "inv-" + UUID.randomUUID() + "@example.com", "INVITED");
+
+            assertSqlState(() -> jdbc.update(sql, UUID.randomUUID(), "act-" + UUID.randomUUID() + "@example.com", "ACTIVE"),
+                    CHECK_VIOLATION);
+        }
 
         @Test
         void emailIsUniqueCaseInsensitively() {
@@ -342,6 +357,11 @@ class SchemaMigrationTest extends IntegrationTestBase {
                 assertSqlState(() -> app.update("DELETE FROM users WHERE false"), INSUFFICIENT_PRIVILEGE);
                 assertSqlState(() -> app.update("DELETE FROM appointments WHERE false"), INSUFFICIENT_PRIVILEGE);
             });
+        }
+
+        @Test
+        void invitesAreKeptAsARecordOfWhoInvitedWhom() {
+            assertThat(tablePrivileges("account_invites")).containsExactlyInAnyOrder("SELECT", "INSERT", "UPDATE");
         }
 
         private Set<String> tablePrivileges(String table) {

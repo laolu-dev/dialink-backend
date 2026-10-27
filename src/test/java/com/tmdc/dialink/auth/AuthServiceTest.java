@@ -4,6 +4,8 @@ import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.user.InviteService;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -36,22 +38,35 @@ class AuthServiceTest {
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final AccessTokenService accessTokens = mock(AccessTokenService.class);
     private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
+    private final InviteService invites = mock(InviteService.class);
     private AuthService service;
 
     @BeforeEach
     void setUp() {
         when(encoder.encode(anyString())).thenReturn("$argon2id$dummy");
-        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens);
+        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites);
     }
 
     @Test
     void signupAlwaysCreatesAPatient() {
-        when(accounts.create(any(), any(), any(), any()))
-                .thenReturn(User.newPatient("a@example.com", null, "$argon2id$x", NOW));
+        when(accounts.create(any(), any()))
+                .thenReturn(User.newPatient(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$x", NOW));
 
-        service.signup(new SignupRequest("a@example.com", "long-enough-password", null));
+        service.signup(new SignupRequest("a@example.com", "long-enough-password", "Ada", "Obi", null));
 
-        verify(accounts).create("a@example.com", null, "long-enough-password", Role.PATIENT);
+        verify(accounts).create(new NewAccount("a@example.com", "Ada", "Obi", null, Role.PATIENT), "long-enough-password");
+    }
+
+    @Test
+    void invitedAccountWithoutPasswordCostsTheSameAsAWrongPassword() {
+        User invited = mock(User.class);
+        when(invited.getPasswordHash()).thenReturn(null);
+        when(users.findActiveByEmail("new@example.com")).thenReturn(Optional.of(invited));
+        when(encoder.matches(any(), any())).thenReturn(true);
+
+        assertThatThrownBy(() -> service.login(new LoginRequest("new@example.com", "whatever-password"), null))
+                .isInstanceOf(InvalidCredentialsException.class);
+        verify(encoder).matches("whatever-password", "$argon2id$dummy");
     }
 
     @Test
@@ -65,7 +80,7 @@ class AuthServiceTest {
 
     @Test
     void wrongPasswordIsInvalidCredentials() {
-        User user = User.newPatient("a@example.com", null, "$argon2id$real", NOW);
+        User user = User.newPatient(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$real", NOW);
         when(users.findActiveByEmail("a@example.com")).thenReturn(Optional.of(user));
         when(encoder.matches("bad-password-1", "$argon2id$real")).thenReturn(false);
 
@@ -76,7 +91,7 @@ class AuthServiceTest {
 
     @Test
     void inactiveAccountWithCorrectPasswordIsStillInvalidCredentials() {
-        User user = User.newPatient("a@example.com", null, "$argon2id$real", NOW);
+        User user = User.newPatient(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$real", NOW);
         ReflectionTestUtils.setField(user, "status", UserStatus.SUSPENDED);
         when(users.findActiveByEmail("a@example.com")).thenReturn(Optional.of(user));
         when(encoder.matches("right-password", "$argon2id$real")).thenReturn(true);

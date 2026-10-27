@@ -1,20 +1,15 @@
 package com.tmdc.dialink.auth;
 
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.common.OpaqueTokens;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.UUID;
 
 /**
@@ -28,11 +23,9 @@ public class RefreshTokenService {
     public static final Duration TTL = Duration.ofDays(14);
 
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
-    private static final int TOKEN_BYTES = 32;
 
     private final RefreshTokenRepository repository;
     private final Clock clock;
-    private final SecureRandom random = new SecureRandom();
 
     public RefreshTokenService(RefreshTokenRepository repository, Clock clock) {
         this.repository = repository;
@@ -94,17 +87,10 @@ public class RefreshTokenService {
     }
 
     private String newRawToken() {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        return OpaqueTokens.newToken();
     }
 
     static String hash(String raw) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
+        return OpaqueTokens.hash(raw);
     }
 }

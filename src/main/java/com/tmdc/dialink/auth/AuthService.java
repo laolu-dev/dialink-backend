@@ -6,6 +6,8 @@ import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.user.InviteService;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -27,6 +29,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokens;
     private final RefreshTokenService refreshTokens;
+    private final InviteService invites;
 
     /**
      * Hash compared against when the email is unknown, so unknown-email and wrong-password
@@ -35,12 +38,13 @@ public class AuthService {
     private final String dummyHash;
 
     public AuthService(UserRepository users, UserAccounts accounts, PasswordEncoder passwordEncoder,
-                       AccessTokenService accessTokens, RefreshTokenService refreshTokens) {
+                       AccessTokenService accessTokens, RefreshTokenService refreshTokens, InviteService invites) {
         this.users = users;
         this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
+        this.invites = invites;
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
         this.dummyHash = passwordEncoder.encode(Base64.getEncoder().encodeToString(random));
@@ -49,8 +53,10 @@ public class AuthService {
     /** Public signup only ever creates patients (spec 6). */
     @Transactional
     public UserResponse signup(SignupRequest request) {
-        User user = accounts.create(request.email(), request.phone(), request.password(), Role.PATIENT);
-        return new UserResponse(user.getId(), user.getEmail(), user.getRole(), user.getCreatedAt());
+        User user = accounts.create(new NewAccount(request.email(), request.firstName(), request.lastName(),
+                request.phone(), Role.PATIENT), request.password());
+        return new UserResponse(user.getId(), user.getEmail(), user.getFirstName(), user.getLastName(),
+                user.getRole(), user.getCreatedAt());
     }
 
     @Transactional
@@ -61,13 +67,21 @@ public class AuthService {
             throw new InvalidCredentialsException();
         }
         User user = candidate.get();
-        // Check the password before the account state so suspended accounts are not
-        // distinguishable (by response or timing) from wrong passwords.
-        boolean passwordMatches = passwordEncoder.matches(request.password(), user.getPasswordHash());
+        // Check the password before the account state so suspended and invited accounts are
+        // not distinguishable (by response or timing) from wrong passwords. Invited accounts
+        // have no hash yet; compare against the dummy so they cost the same Argon2 work.
+        String hash = user.getPasswordHash() != null ? user.getPasswordHash() : dummyHash;
+        boolean passwordMatches = passwordEncoder.matches(request.password(), hash) && user.getPasswordHash() != null;
         if (!passwordMatches || !user.canAuthenticate()) {
             throw new InvalidCredentialsException();
         }
         return TokenResponse.bearer(accessTokens.issue(user), refreshTokens.issue(user.getId(), deviceInfo));
+    }
+
+    /** Sets the invited person's own password; they then sign in normally. */
+    @Transactional
+    public void acceptInvite(String token, String password) {
+        invites.accept(token, password);
     }
 
     @Transactional(noRollbackFor = InvalidRefreshTokenException.class)

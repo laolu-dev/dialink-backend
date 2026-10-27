@@ -3,6 +3,9 @@ package com.tmdc.dialink.controllers;
 import com.tmdc.dialink.common.PageResponse;
 import com.tmdc.dialink.security.CurrentUser;
 import com.tmdc.dialink.user.UserDtos.CreateUserRequest;
+import com.tmdc.dialink.user.UserDtos.CreatedUser;
+import com.tmdc.dialink.user.UserDtos.InviteDetails;
+import com.tmdc.dialink.user.UserDtos.UpdateUserRequest;
 import com.tmdc.dialink.user.UserDtos.UserDetails;
 import com.tmdc.dialink.user.UserService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -20,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -65,15 +69,38 @@ public class UserController {
         return userService.get(CurrentUser.from(jwt), id);
     }
 
+    @PatchMapping("/{id}")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Update name or phone", description = "Yourself, or anyone as an admin. Omitted fields are unchanged. Email, role and status cannot be changed here.")
+    @ApiResponse(responseCode = "200", description = "The updated user")
+    @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user, or not yours", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public UserDetails update(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id, @Valid @RequestBody UpdateUserRequest request) {
+        return userService.update(CurrentUser.from(jwt), id, request);
+    }
+
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Create an account of any role (admin only)", description = "The only way to create PROVIDER and ADMIN accounts.")
-    @ApiResponse(responseCode = "201", description = "Account created")
+    @Operation(summary = "Invite a new account of any role (admin only)",
+            description = "The only way to create PROVIDER and ADMIN accounts. The account has no password and cannot sign in until the person opens the invite link (valid 72 hours, single use) and chooses one. Until invite emails are enabled, the response contains the link for the admin to pass on.")
+    @ApiResponse(responseCode = "201", description = "Account created and invite issued")
     @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "403", description = "Not an admin", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "409", description = "Email already registered", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public ResponseEntity<UserDetails> create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateUserRequest request) {
-        UserDetails created = userService.create(CurrentUser.from(jwt), request);
-        return ResponseEntity.created(URI.create("/api/v1/users/" + created.id())).body(created);
+    public ResponseEntity<CreatedUser> create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateUserRequest request) {
+        CreatedUser created = userService.create(CurrentUser.from(jwt), request);
+        return ResponseEntity.created(URI.create("/api/v1/users/" + created.user().id())).body(created);
+    }
+
+    @PostMapping("/{id}/invite")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Issue a new invite link (admin only)", description = "For an account that has not accepted its invite yet. The previous link stops working.")
+    @ApiResponse(responseCode = "200", description = "New invite issued")
+    @ApiResponse(responseCode = "403", description = "Not an admin", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The account already has a password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public InviteDetails reissueInvite(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return userService.reissueInvite(CurrentUser.from(jwt), id);
     }
 }

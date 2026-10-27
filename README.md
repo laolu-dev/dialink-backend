@@ -92,6 +92,8 @@ All secrets and connection details are read from environment variables only. Not
 | `JWT_SECRET` | yes | Key used to sign access tokens (generate with `openssl rand -base64 64`) |
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | local only | Optional schema-owner credentials for in-app migrations on a laptop. In dev and prod, CI runs migrations and the app never holds owner credentials (see `docs/DEPLOYMENT.md`) |
+| `WEB_BASE_URL` | no | The admin/provider web app's address, e.g. `https://admin.example.com`. Invite links point at `<WEB_BASE_URL>/accept-invite`. If unset, the admin receives the bare invite token instead of a link |
+| `EMAIL_PROVIDER` | no | How invite emails are sent. `none` (default): nothing is sent and the link is returned to the admin. Amazon SES is planned (`docs/OPEN_QUESTIONS.md` #22) |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
 
@@ -145,9 +147,12 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/refresh` | public (refresh token) | live |
 | `POST` | `/api/v1/auth/logout` | public (refresh token) | live |
 | `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
+| `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
 | `GET` | `/api/v1/users` | admin | live |
 | `GET` | `/api/v1/users/{id}` | yourself; admin: anyone | live |
-| `POST` | `/api/v1/users` | admin (the only way to create providers and admins) | live |
+| `PATCH` | `/api/v1/users/{id}` | yourself (name, phone); admin: anyone | live |
+| `POST` | `/api/v1/users` | admin: invites an account of any role (the only way to create providers and admins) | live |
+| `POST` | `/api/v1/users/{id}/invite` | admin: new invite link for an account that has not accepted yet | live |
 | `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin | live |
 | `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
 | `GET` | `/api/v1/providers` | any signed-in user (bookable providers only) | live |
@@ -170,14 +175,26 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 
 ### Authentication
 
-1. `POST /api/v1/auth/signup` with `{ "email", "password", "phone"? }` creates a **patient** account. Passwords must be 12 to 128 characters. Provider and admin accounts are created by an admin, never through signup.
+1. `POST /api/v1/auth/signup` with `{ "email", "password", "firstName", "lastName", "phone"? }` creates a **patient** account. Passwords must be 12 to 128 characters. Provider and admin accounts are created by an admin, never through signup (see *Invitations* below).
 2. `POST /api/v1/auth/login` returns:
    - `accessToken`: a JWT valid for 15 minutes. Send it as `Authorization: Bearer <token>`.
    - `refreshToken`: an opaque token valid for 14 days.
 3. `POST /api/v1/auth/refresh` with `{ "refreshToken" }` returns a **new** pair, and the old refresh token stops working. Presenting an already-used refresh token is treated as theft and signs the user out everywhere.
 4. `POST /api/v1/auth/logout` with `{ "refreshToken" }` ends that session. `POST /api/v1/auth/logout-all` (authenticated) ends every session.
 
-Failed logins always return the same `401`, whether the email is unknown, the password is wrong or the account is suspended. Tokens from one environment are rejected by the others.
+Failed logins always return the same `401`, whether the email is unknown, the password is wrong, or the account is suspended or has not accepted its invite. Tokens from one environment are rejected by the others.
+
+### Invitations (providers and admins)
+
+1. An admin calls `POST /api/v1/users` with `{ "email", "firstName", "lastName", "role", "phone"? }`. There is no password: the account is `INVITED` and cannot sign in.
+2. The response contains `invite.acceptUrl` (`<WEB_BASE_URL>/accept-invite#token=…`), valid for **72 hours** and **single use**. Until invite emails are enabled, the admin sends this link to the person themselves. `POST /api/v1/users/{id}/invite` issues a new link and cancels the old one.
+3. The web app's accept-invite page reads the token from the URL fragment and calls `POST /api/v1/auth/accept-invite` with `{ "token", "password" }`. The account becomes active and the person signs in normally. The admin never knows the password.
+
+### Web clients (admin and provider apps)
+
+Browser clients send the header `X-Dialink-Client: web` on `login`, `refresh` and `logout`. The refresh token is then **not** in the response body: it is set as a cookie (`dialink_refresh`, `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`) that page scripts cannot read, so an XSS bug cannot steal it. Keep the access token in memory only (not `localStorage`), and call `refresh` with the header and no body to get a new one. The mobile app keeps using the JSON body and is unaffected.
+
+The cookie only works when the web app and the API are on the **same site**: either under one registrable domain (`admin.example.com` and `api.example.com`), or with the web app proxying `/api/*` to the backend (a Vercel rewrite). Two separate `*.vercel.app` hostnames are different sites, and browsers will not send the cookie between them.
 
 ### Accessing API Documentation
 

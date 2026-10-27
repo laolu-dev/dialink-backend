@@ -48,7 +48,12 @@ public class AdminBootstrap implements ApplicationRunner {
             throw new IllegalStateException(
                     "BOOTSTRAP_ADMIN_PASSWORD must be at least " + MIN_PASSWORD + " characters");
         }
-        User admin = accounts.create(email, null, password, Role.ADMIN);
+        String firstName = environment.getProperty("dialink.bootstrap.admin-first-name", "");
+        String lastName = environment.getProperty("dialink.bootstrap.admin-last-name", "");
+        if (!StringUtils.hasText(firstName) || !StringUtils.hasText(lastName)) {
+            throw new IllegalStateException("BOOTSTRAP_ADMIN_FIRST_NAME and BOOTSTRAP_ADMIN_LAST_NAME are required");
+        }
+        User admin = accounts.create(new NewAccount(email, firstName, lastName, null, Role.ADMIN), password);
         log.warn("Bootstrapped first ADMIN account {}. Unset BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD now.",
                 admin.getId());
     }

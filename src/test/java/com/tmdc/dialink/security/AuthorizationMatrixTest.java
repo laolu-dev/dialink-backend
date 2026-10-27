@@ -7,6 +7,7 @@ import com.tmdc.dialink.provider.ProviderDtos.CreateProviderRequest;
 import com.tmdc.dialink.provider.ProviderDtos.ProviderResponse;
 import com.tmdc.dialink.provider.ProviderService;
 import com.tmdc.dialink.support.IntegrationTestBase;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -135,10 +136,11 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             case GET_OTHER_PATIENT -> get("/api/v1/users/{id}", otherPatient.getId());
             case CREATE_USER -> post("/api/v1/users").contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(Map.of(
-                            "email", uniqueEmail(), "password", PASSWORD, "role", "PROVIDER")));
+                            "email", uniqueEmail(), "firstName", "Ngozi", "lastName", "Eze", "role", "PROVIDER")));
             case LOGOUT_ALL -> post("/api/v1/auth/logout-all");
             case SIGNUP -> post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                    .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "password", PASSWORD)));
+                    .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "password", PASSWORD,
+                            "firstName", "Ada", "lastName", "Obi")));
             case PUT_PATIENT_PROFILE -> put("/api/v1/users/{id}/patient-profile", users.get(Caller.PATIENT).getId())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(Map.of("dateOfBirth", "1990-04-17", "address", "1 Test Street")));
@@ -212,14 +214,29 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
     class AdminAccounts {
 
         @Test
-        void adminCreatedProviderCanSignInWithTheProviderRole() throws Exception {
+        void invitedProviderChoosesTheirPasswordAndSignsInWithTheProviderRole() throws Exception {
             String email = uniqueEmail();
-            mvc.perform(post("/api/v1/users").header(HttpHeaders.AUTHORIZATION, bearer(users.get(Caller.ADMIN)))
+            String created = mvc.perform(post("/api/v1/users").header(HttpHeaders.AUTHORIZATION, bearer(users.get(Caller.ADMIN)))
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD, "role", "PROVIDER"))))
+                            .content(json.writeValueAsString(Map.of("email", email, "firstName", "Ngozi", "lastName", "Eze",
+                                    "role", "PROVIDER"))))
                     .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.role").value("PROVIDER"))
-                    .andExpect(jsonPath("$.passwordHash").doesNotExist());
+                    .andExpect(jsonPath("$.user.role").value("PROVIDER"))
+                    .andExpect(jsonPath("$.user.status").value("INVITED"))
+                    .andExpect(jsonPath("$.user.firstName").value("Ngozi"))
+                    .andExpect(jsonPath("$.user.passwordHash").doesNotExist())
+                    .andExpect(jsonPath("$.invite.emailed").value(false))
+                    .andReturn().getResponse().getContentAsString();
+            String token = json.readTree(created).get("invite").get("token").asString();
+
+            // Cannot sign in before accepting, with any password.
+            mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
+                    .andExpect(status().isUnauthorized());
+
+            mvc.perform(post("/api/v1/auth/accept-invite").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("token", token, "password", PASSWORD))))
+                    .andExpect(status().isNoContent());
 
             String login = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
@@ -231,10 +248,19 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
         }
 
         @Test
+        void adminCannotSetThePassword() throws Exception {
+            mvc.perform(post("/api/v1/users").header(HttpHeaders.AUTHORIZATION, bearer(users.get(Caller.ADMIN)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "password", PASSWORD,
+                                    "firstName", "Ngozi", "lastName", "Eze", "role", "PROVIDER"))))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
         void unknownRoleIsRejected() throws Exception {
             mvc.perform(post("/api/v1/users").header(HttpHeaders.AUTHORIZATION, bearer(users.get(Caller.ADMIN)))
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "password", PASSWORD, "role", "ROOT"))))
+                            .content(json.writeValueAsString(Map.of("email", uniqueEmail(), "firstName", "A", "lastName", "B", "role", "ROOT"))))
                     .andExpect(status().isBadRequest());
         }
 
@@ -243,7 +269,7 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             mvc.perform(post("/api/v1/users").header(HttpHeaders.AUTHORIZATION, bearer(users.get(Caller.ADMIN)))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(Map.of(
-                                    "email", otherPatient.getEmail().toUpperCase(), "password", PASSWORD, "role", "ADMIN"))))
+                                    "email", otherPatient.getEmail().toUpperCase(), "firstName", "A", "lastName", "B", "role", "ADMIN"))))
                     .andExpect(status().isConflict());
         }
     }
@@ -282,7 +308,7 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
     // --- helpers --------------------------------------------------------------------------
 
     private User account(Role role) {
-        return accounts.create(uniqueEmail(), null, PASSWORD, role);
+        return accounts.create(new NewAccount(uniqueEmail(), "Test", "User", null, role), PASSWORD);
     }
 
     private ProviderResponse providerProfileFor(User provider) {

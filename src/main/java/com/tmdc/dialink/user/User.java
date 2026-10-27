@@ -33,7 +33,14 @@ public class User {
     @Column(length = 32)
     private String phone;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "first_name", length = 100)
+    private String firstName;
+
+    @Column(name = "last_name", length = 100)
+    private String lastName;
+
+    /** Null only while {@link UserStatus#INVITED}. */
+    @Column(name = "password_hash")
     private String passwordHash;
 
     @Enumerated(EnumType.STRING)
@@ -57,23 +64,65 @@ public class User {
     private Instant deletedAt;
 
     /** Public signup only ever creates patients (spec 6). */
-    public static User newPatient(String email, String phone, String passwordHash, Instant now) {
-        return create(email, phone, passwordHash, Role.PATIENT, now);
+    public static User newPatient(NewAccount account, String passwordHash, Instant now) {
+        return create(account.withRole(Role.PATIENT), passwordHash, now);
     }
 
-    /** Any role; only reachable through {@link UserAccounts}, which admin-only endpoints call for non-patients. */
-    static User create(String email, String phone, String passwordHash, Role role, Instant now) {
+    /** Active account with a password; any role. Only reachable through {@link UserAccounts}. */
+    static User create(NewAccount account, String passwordHash, Instant now) {
+        User user = blank(account, now);
+        user.passwordHash = passwordHash;
+        user.status = UserStatus.ACTIVE;
+        return user;
+    }
+
+    /** No password until the invite is accepted. */
+    static User invited(NewAccount account, Instant now) {
+        User user = blank(account, now);
+        user.status = UserStatus.INVITED;
+        return user;
+    }
+
+    private static User blank(NewAccount account, Instant now) {
         User user = new User();
         user.id = Ids.newId();
-        user.email = email;
-        user.phone = phone;
-        user.passwordHash = passwordHash;
-        user.role = role;
+        user.email = account.email();
+        user.firstName = account.firstName();
+        user.lastName = account.lastName();
+        user.phone = account.phone();
+        user.role = account.role();
         user.mfaEnabled = false;
-        user.status = UserStatus.ACTIVE;
         user.createdAt = now;
         user.updatedAt = now;
         return user;
+    }
+
+    /** Accepting an invite: the person's own password, and the account becomes usable. */
+    void activate(String passwordHash, Instant now) {
+        if (status != UserStatus.INVITED) {
+            throw new IllegalStateException("Only invited accounts can be activated");
+        }
+        this.passwordHash = passwordHash;
+        this.status = UserStatus.ACTIVE;
+        this.updatedAt = now;
+    }
+
+    /** Self-service or admin edit of contact details; a null argument leaves that field unchanged. */
+    void updateDetails(String firstName, String lastName, String phone, Instant now) {
+        if (firstName != null) {
+            this.firstName = firstName;
+        }
+        if (lastName != null) {
+            this.lastName = lastName;
+        }
+        if (phone != null) {
+            this.phone = phone;
+        }
+        this.updatedAt = now;
+    }
+
+    public boolean isInvited() {
+        return status == UserStatus.INVITED && deletedAt == null;
     }
 
     public boolean canAuthenticate() {

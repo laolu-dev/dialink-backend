@@ -24,9 +24,19 @@ class UserServiceTest {
 
     private final UserRepository users = mock(UserRepository.class);
     private final UserAccounts accounts = mock(UserAccounts.class);
-    private final UserService service = new UserService(users, accounts);
+    private final InviteService invites = mock(InviteService.class);
+    private final UserService service = new UserService(users, accounts, invites, (user, invite) -> false,
+            java.time.Clock.systemUTC());
 
-    private final User patientB = User.newPatient("b@example.com", null, "h", Instant.now());
+    private final User patientB = User.newPatient(new NewAccount("b@example.com", "Test", "User", null, Role.PATIENT), "h", Instant.now());
+
+    @Test
+    void patientCannotEditAnotherUser() {
+        CurrentUser patientA = new CurrentUser(UUID.randomUUID(), Role.PATIENT);
+        assertThatThrownBy(() -> service.update(patientA, patientB.getId(), new UserDtos.UpdateUserRequest("Mallory", null, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(users, never()).findByIdAndDeletedAtIsNull(any());
+    }
 
     @Test
     void patientCannotReadAnotherUserAndCannotTellWhetherItExists() {
@@ -68,8 +78,10 @@ class UserServiceTest {
 
         assertThatThrownBy(() -> service.list(provider, 0, 20)).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> service.create(provider,
-                new CreateUserRequest("x@example.com", "long-enough-password", Role.ADMIN, null)))
+                new CreateUserRequest("x@example.com", "X", "Y", Role.ADMIN, null)))
                 .isInstanceOf(AccessDeniedException.class);
-        verifyNoInteractions(accounts);
+        assertThatThrownBy(() -> service.reissueInvite(provider, UUID.randomUUID()))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(accounts, invites);
     }
 }

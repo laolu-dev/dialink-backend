@@ -10,8 +10,8 @@ import java.time.Clock;
 import java.util.Locale;
 
 /**
- * Single place that creates login accounts, so public signup (patients only) and the
- * admin endpoint (any role) share email normalisation, hashing and duplicate handling.
+ * Single place that creates login accounts, so public signup (patients only), admin
+ * invites (any role) and the bootstrap share email normalisation and duplicate handling.
  */
 @Service
 public class UserAccounts {
@@ -26,19 +26,38 @@ public class UserAccounts {
         this.clock = clock;
     }
 
+    /** An active account with a password: public signup and the first-admin bootstrap. */
     @Transactional
-    public User create(String email, String phone, String rawPassword, Role role) {
-        String normalized = normalizeEmail(email);
-        if (users.existsActiveByEmail(normalized)) {
+    public User create(NewAccount account, String rawPassword) {
+        NewAccount normalized = normalize(account);
+        return save(User.create(normalized, passwordEncoder.encode(rawPassword), clock.instant()));
+    }
+
+    /** An account with no password yet, for an admin invite. See {@link InviteService}. */
+    @Transactional
+    public User createInvited(NewAccount account) {
+        return save(User.invited(normalize(account), clock.instant()));
+    }
+
+    private NewAccount normalize(NewAccount account) {
+        String email = normalizeEmail(account.email());
+        if (users.existsActiveByEmail(email)) {
             throw new EmailAlreadyRegisteredException();
         }
-        User user = User.create(normalized, phone, passwordEncoder.encode(rawPassword), role, clock.instant());
+        return new NewAccount(email, trim(account.firstName()), trim(account.lastName()), account.phone(), account.role());
+    }
+
+    private User save(User user) {
         try {
             return users.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
             // Lost a race with a concurrent registration for the same email (ux_users_email).
             throw new EmailAlreadyRegisteredException();
         }
+    }
+
+    private static String trim(String value) {
+        return value == null ? null : value.strip();
     }
 
     public static String normalizeEmail(String email) {
