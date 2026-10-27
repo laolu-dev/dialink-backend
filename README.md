@@ -138,17 +138,23 @@ Every error response is RFC 7807 `application/problem+json` with a `requestId` f
 
 The application exposes a RESTful API for the mobile client. Swagger/OpenAPI documentation is available once the app is running.
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/signup` | Register a new user |
-| `POST` | `/api/v1/auth/login` | Authenticate a user and return a JWT |
-| `GET` | `/api/v1/users` | Retrieve all users |
-| `GET` | `/api/v1/users/{id}` | Get a user by ID |
-| `POST` | `/api/v1/appointments` | Create a new appointment |
-| `GET` | `/api/v1/appointments` | Get all appointments |
-| `GET` | `/api/v1/appointments/user/{userId}` | Get appointments for a specific user |
-| `PATCH` | `/api/v1/appointments/{id}/confirm` | Confirm an appointment |
-| `DELETE` | `/api/v1/appointments/{id}` | Delete an appointment |
+| Method | Endpoint | Who may call it | Status |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/signup` | public (always creates a patient) | live |
+| `POST` | `/api/v1/auth/login` | public | live |
+| `POST` | `/api/v1/auth/refresh` | public (refresh token) | live |
+| `POST` | `/api/v1/auth/logout` | public (refresh token) | live |
+| `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
+| `GET` | `/api/v1/users` | admin | live |
+| `GET` | `/api/v1/users/{id}` | yourself; admin: anyone | live |
+| `POST` | `/api/v1/users` | admin (the only way to create providers and admins) | live |
+| `POST` | `/api/v1/appointments` | patient (as themselves), admin | Phase 6 |
+| `GET` | `/api/v1/appointments` | admin | Phase 6 |
+| `GET` | `/api/v1/appointments/user/{userId}` | own appointments; admin: anyone | Phase 6 |
+| `PATCH` | `/api/v1/appointments/{id}/confirm` | the appointment's provider, admin | Phase 6 |
+| `DELETE` | `/api/v1/appointments/{id}` | own and still `REQUESTED`; admin | Phase 6 |
+
+A resource that belongs to someone else returns **404**, exactly like one that does not exist, so ids cannot be probed. List endpoints take `page` and `size` (maximum 100) and return `{ items, page, size, totalElements }`.
 
 ### Authentication
 

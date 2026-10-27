@@ -51,4 +51,4 @@ V3 fails the migration if the app role does not exist or is a superuser.
 
 ## Row-level security
 
-Spec section 7 suggests RLS on `appointments` and `patient_profiles` as defense in depth. It is deferred to Phase 4, where the per-request user id will be set with `SET LOCAL`. Ownership checks in the service layer are the primary control.
+Spec section 7 suggests RLS on `appointments` and `patient_profiles` as defense in depth. Those tables get their first endpoints in Phases 5 and 6, so RLS is added there, with the per-request user id set through `SET LOCAL` at the start of each transaction. Until then, ownership checks in the service layer are the primary control (see `UserService`, covered by `AuthorizationMatrixTest`).
