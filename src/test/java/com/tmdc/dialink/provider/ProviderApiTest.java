@@ -2,6 +2,7 @@ package com.tmdc.dialink.provider;
 
 import com.tmdc.dialink.auth.AccessTokenService;
 import com.tmdc.dialink.support.IntegrationTestBase;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -275,6 +276,6 @@ class ProviderApiTest extends IntegrationTestBase {
     }
 
     private User account(Role role) {
-        return accounts.create("prov-" + UUID.randomUUID() + "@example.com", null, PASSWORD, role);
+        return accounts.create(new NewAccount("prov-" + UUID.randomUUID() + "@example.com", "Test", "User", null, role), PASSWORD);
     }
 }

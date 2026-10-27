@@ -3,6 +3,7 @@ package com.tmdc.dialink.security;
 import com.tmdc.dialink.auth.AccessTokenService;
 import com.tmdc.dialink.common.Ids;
 import com.tmdc.dialink.support.IntegrationTestBase;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -144,7 +145,7 @@ class RowSecurityTest extends IntegrationTestBase {
     }
 
     private User patient() {
-        return accounts.create("rls-" + UUID.randomUUID() + "@example.com", null, "rls test password", Role.PATIENT);
+        return accounts.create(new NewAccount("rls-" + UUID.randomUUID() + "@example.com", "Test", "User", null, Role.PATIENT), "rls test password");
     }
 
     private void authenticateAs(User user) {

@@ -1,5 +1,6 @@
 package com.tmdc.dialink.controllers;
 
+import com.tmdc.dialink.auth.AuthDtos.AcceptInviteRequest;
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.RefreshRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
@@ -48,6 +49,15 @@ public class AuthenticationController {
     public ResponseEntity<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
         UserResponse user = authService.signup(request);
         return ResponseEntity.created(URI.create("/api/v1/users/" + user.id())).body(user);
+    }
+
+    @PostMapping("/accept-invite")
+    @Operation(summary = "Accept an invite and choose a password", description = "Public; the invite token is the credential. Single use. The account can sign in afterwards.")
+    @ApiResponse(responseCode = "204", description = "Password set; the account is active")
+    @ApiResponse(responseCode = "400", description = "Validation failed, or the invite is invalid, used, revoked or expired", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> acceptInvite(@Valid @RequestBody AcceptInviteRequest request) {
+        authService.acceptInvite(request.token(), request.password());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/login")

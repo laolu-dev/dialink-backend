@@ -22,6 +22,8 @@ public final class AuthDtos {
     public record SignupRequest(
             @NotBlank @Email @Size(max = 320) String email,
             @NotBlank @Size(min = 12, max = 128) @Schema(minLength = 12, maxLength = 128) String password,
+            @NotBlank @Size(max = 100) String firstName,
+            @NotBlank @Size(max = 100) String lastName,
             @Pattern(regexp = "^\\+[1-9]\\d{6,14}$", message = "must be E.164, e.g. +2348012345678")
             String phone
     ) {
@@ -38,6 +40,17 @@ public final class AuthDtos {
         @Override
         public String toString() {
             return "LoginRequest[***]";
+        }
+    }
+
+    /** The token from the invite link, and the password the person chooses. */
+    public record AcceptInviteRequest(
+            @NotBlank @Size(max = 128) String token,
+            @NotBlank @Size(min = 12, max = 128) @Schema(minLength = 12, maxLength = 128) String password
+    ) {
+        @Override
+        public String toString() {
+            return "AcceptInviteRequest[***]";
         }
     }
 
@@ -66,6 +79,10 @@ public final class AuthDtos {
         }
     }
 
-    public record UserResponse(UUID id, String email, Role role, Instant createdAt) {
+    public record UserResponse(UUID id, String email, String firstName, String lastName, Role role, Instant createdAt) {
+        @Override
+        public String toString() {
+            return "UserResponse[id=" + id + ", ***]";
+        }
     }
 }

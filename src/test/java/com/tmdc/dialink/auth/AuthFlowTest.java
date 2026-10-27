@@ -99,7 +99,8 @@ class AuthFlowTest extends IntegrationTestBase {
         void cannotChooseARole() throws Exception {
             mvc.perform(post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(Map.of(
-                                    "email", uniqueEmail(), "password", PASSWORD, "role", "ADMIN"))))
+                                    "email", uniqueEmail(), "password", PASSWORD, "firstName", "Ada", "lastName", "Obi",
+                                    "role", "ADMIN"))))
                     .andExpect(status().isBadRequest());
         }
 
@@ -408,7 +409,8 @@ class AuthFlowTest extends IntegrationTestBase {
 
     private ResultActions signup(String email, String password) throws Exception {
         return mvc.perform(post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("email", email, "password", password))));
+                .content(json.writeValueAsString(Map.of("email", email, "password", password,
+                        "firstName", "Ada", "lastName", "Obi"))));
     }
 
     private ResultActions login(String email, String password) throws Exception {

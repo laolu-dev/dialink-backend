@@ -2,6 +2,7 @@ package com.tmdc.dialink.patient;
 
 import com.tmdc.dialink.auth.AccessTokenService;
 import com.tmdc.dialink.support.IntegrationTestBase;
+import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
@@ -54,7 +55,7 @@ class PatientProfileApiTest extends IntegrationTestBase {
 
     @BeforeEach
     void createPatient() {
-        patient = accounts.create("phi-" + UUID.randomUUID() + "@example.com", null, "phi test password", Role.PATIENT);
+        patient = accounts.create(new NewAccount("phi-" + UUID.randomUUID() + "@example.com", "Test", "User", null, Role.PATIENT), "phi test password");
     }
 
     @Test
@@ -86,7 +87,7 @@ class PatientProfileApiTest extends IntegrationTestBase {
 
     @Test
     void equalValuesForTwoPatientsProduceDifferentCiphertexts() throws Exception {
-        User other = accounts.create("phi-" + UUID.randomUUID() + "@example.com", null, "phi test password", Role.PATIENT);
+        User other = accounts.create(new NewAccount("phi-" + UUID.randomUUID() + "@example.com", "Test", "User", null, Role.PATIENT), "phi test password");
         putProfile(patient, Map.of("dateOfBirth", DOB)).andExpect(status().isCreated());
         putProfile(other, Map.of("dateOfBirth", DOB)).andExpect(status().isCreated());
 
@@ -124,7 +125,7 @@ class PatientProfileApiTest extends IntegrationTestBase {
 
     @Test
     void anAdminAccountHasNoPatientProfile() throws Exception {
-        User admin = accounts.create("phi-admin-" + UUID.randomUUID() + "@example.com", null, "phi test password", Role.ADMIN);
+        User admin = accounts.create(new NewAccount("phi-admin-" + UUID.randomUUID() + "@example.com", "Test", "User", null, Role.ADMIN), "phi test password");
         putProfile(admin, Map.of("gender", "male")).andExpect(status().isNotFound());
     }
 

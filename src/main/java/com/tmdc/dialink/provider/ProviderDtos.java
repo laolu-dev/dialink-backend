@@ -1,6 +1,7 @@
 package com.tmdc.dialink.provider;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.tmdc.dialink.user.User;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -44,6 +45,8 @@ public final class ProviderDtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ProviderResponse(
             UUID id,
+            String firstName,
+            String lastName,
             String specialty,
             Integer yearsExperience,
             String timeZone,
@@ -51,8 +54,9 @@ public final class ProviderDtos {
             @Schema(description = "Admin or the provider themselves only") String licenseNumber,
             @Schema(description = "Admin or the provider themselves only") String npiNumber
     ) {
-        static ProviderResponse of(ProviderProfile p, boolean privileged) {
-            return new ProviderResponse(p.getId(), p.getSpecialty(), p.getYearsExperience(), p.getTimeZone(),
+        static ProviderResponse of(ProviderProfile p, User user, boolean privileged) {
+            return new ProviderResponse(p.getId(), user == null ? null : user.getFirstName(),
+                    user == null ? null : user.getLastName(), p.getSpecialty(), p.getYearsExperience(), p.getTimeZone(),
                     privileged ? p.getUserId() : null,
                     privileged ? p.getLicenseNumber() : null,
                     privileged ? p.getNpiNumber() : null);

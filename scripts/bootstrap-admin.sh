@@ -45,6 +45,8 @@ EOF
 parse_neon_url "$(ask_secret "Neon POOLED connection string")"
 APP_PASSWORD="$(ask_secret "dialink_app password")"
 ADMIN_EMAIL="$(ask_plain "Admin email")"
+ADMIN_FIRST_NAME="$(ask_plain "Admin first name")"
+ADMIN_LAST_NAME="$(ask_plain "Admin last name")"
 ADMIN_PASSWORD="$(ask_secret "Admin password (min 12 chars)")"
 CONFIRM="$(ask_secret "Repeat admin password")"
 [[ "$ADMIN_PASSWORD" == "$CONFIRM" ]] || { echo "Error: passwords do not match." >&2; exit 1; }
@@ -66,6 +68,8 @@ JWT_SECRET="$(openssl rand -base64 64 | tr -d '\n')" \
 PHI_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr -d '\n')" \
 BOOTSTRAP_ADMIN_EMAIL="$ADMIN_EMAIL" \
 BOOTSTRAP_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+BOOTSTRAP_ADMIN_FIRST_NAME="$ADMIN_FIRST_NAME" \
+BOOTSTRAP_ADMIN_LAST_NAME="$ADMIN_LAST_NAME" \
   ./mvnw -q -B spring-boot:run 2>&1 \
   | { grep -E --line-buffered 'Bootstrapped first ADMIN|Admin bootstrap skipped|APPLICATION FAILED|ERROR' || true; } \
   | tee /dev/stderr) || true

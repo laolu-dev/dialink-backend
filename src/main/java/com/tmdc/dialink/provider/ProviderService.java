@@ -11,6 +11,7 @@ import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
@@ -19,7 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.ZoneId;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Provider directory. Any signed-in user may browse bookable providers (patients need to
@@ -42,7 +46,10 @@ public class ProviderService {
     @Transactional(readOnly = true)
     public PageResponse<ProviderResponse> list(CurrentUser caller, int page, int size) {
         PageRequest request = PageRequest.of(page, Math.min(size, PageResponse.MAX_SIZE), Sort.by("createdAt", "id"));
-        return PageResponse.of(profiles.findAllBookable(request), p -> ProviderResponse.of(p, privileged(caller, p)));
+        Page<ProviderProfile> result = profiles.findAllBookable(request);
+        Map<UUID, User> owners = users.findAllById(result.map(ProviderProfile::getUserId).toList()).stream()
+                .collect(Collectors.toMap(User::getId, Function.identity()));
+        return PageResponse.of(result, p -> ProviderResponse.of(p, owners.get(p.getUserId()), privileged(caller, p)));
     }
 
     /** Admins also see profiles whose account is suspended or deleted; everyone else only bookable ones. */
@@ -50,7 +57,7 @@ public class ProviderService {
     public ProviderResponse get(CurrentUser caller, UUID id) {
         ProviderProfile profile = (caller.isAdmin() ? profiles.findById(id) : profiles.findBookable(id))
                 .orElseThrow(ResourceNotFoundException::new);
-        return ProviderResponse.of(profile, privileged(caller, profile));
+        return ProviderResponse.of(profile, owner(profile), privileged(caller, profile));
     }
 
     @Transactional
@@ -65,7 +72,7 @@ public class ProviderService {
                     "This account already has a provider profile.");
         }
         ProviderProfile profile = ProviderProfile.create(user.getId(), clock.instant());
-        return save(profile, request.specialty(), request.licenseNumber(), request.npiNumber(),
+        return save(profile, user, request.specialty(), request.licenseNumber(), request.npiNumber(),
                 request.yearsExperience(), request.timeZone());
     }
 
@@ -73,11 +80,11 @@ public class ProviderService {
     public ProviderResponse update(CurrentUser caller, UUID id, UpdateProviderRequest request) {
         requireAdmin(caller);
         ProviderProfile profile = profiles.findById(id).orElseThrow(ResourceNotFoundException::new);
-        return save(profile, request.specialty(), request.licenseNumber(), request.npiNumber(),
+        return save(profile, owner(profile), request.specialty(), request.licenseNumber(), request.npiNumber(),
                 request.yearsExperience(), request.timeZone());
     }
 
-    private ProviderResponse save(ProviderProfile profile, String specialty, String licenseNumber, String npiNumber,
+    private ProviderResponse save(ProviderProfile profile, User owner, String specialty, String licenseNumber, String npiNumber,
                                   Integer yearsExperience, String timeZone) {
         String license = licenseNumber.trim();
         String npi = npiNumber == null || npiNumber.isBlank() ? null : npiNumber.trim();
@@ -87,11 +94,15 @@ public class ProviderService {
         }
         profile.replace(specialty.trim(), license, npi, yearsExperience, zone(timeZone), clock.instant());
         try {
-            return ProviderResponse.of(profiles.saveAndFlush(profile), true);
+            return ProviderResponse.of(profiles.saveAndFlush(profile), owner, true);
         } catch (DataIntegrityViolationException e) {
             // A concurrent request took the same user, license or NPI (all unique in the schema).
             throw credentialsTaken();
         }
+    }
+
+    private User owner(ProviderProfile profile) {
+        return users.findById(profile.getUserId()).orElse(null);
     }
 
     private static ZoneId zone(String timeZone) {
