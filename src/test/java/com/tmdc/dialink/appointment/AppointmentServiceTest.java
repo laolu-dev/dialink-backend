@@ -116,6 +116,16 @@ class AppointmentServiceTest {
     }
 
     @Test
+    void thePatientOverlapConstraintGetsItsOwnProblemType() {
+        when(appointments.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("insert", new SQLException(
+                "ERROR: conflicting key value violates exclusion constraint \"no_patient_overlap\"", "23P01")));
+
+        assertThatThrownBy(() -> service.book(patient, request(SLOT), null))
+                .isInstanceOfSatisfying(ProblemException.class,
+                        e -> assertThat(e.getBody().getType().toString()).endsWith("patient-overlap"));
+    }
+
+    @Test
     void otherIntegrityErrorsAreNotDisguisedAsAConflict() {
         DataIntegrityViolationException fk = new DataIntegrityViolationException("insert", new SQLException("fk", "23503"));
         when(appointments.saveAndFlush(any())).thenThrow(fk);

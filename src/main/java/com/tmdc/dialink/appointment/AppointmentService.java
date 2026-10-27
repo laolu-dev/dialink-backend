@@ -5,6 +5,7 @@ import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
 import com.tmdc.dialink.appointment.AppointmentDtos.Booked;
 import com.tmdc.dialink.appointment.AppointmentDtos.PatientSummary;
 import com.tmdc.dialink.appointment.AppointmentDtos.ProviderSummary;
+import com.tmdc.dialink.appointment.AppointmentDtos.RescheduleRequest;
 import com.tmdc.dialink.common.PageResponse;
 import com.tmdc.dialink.common.ResourceNotFoundException;
 import com.tmdc.dialink.idempotency.IdempotencyService;
@@ -49,6 +50,8 @@ import java.util.stream.Collectors;
  * 404 as for an id that does not exist. Ownership is checked here; the RLS policy in V8 is
  * a second, independent check.
  * <p>
+ * Booking limits ({@link BookingLimits}) are checked under a per-patient lock.
+ * <p>
  * Double booking is prevented by the {@code no_provider_overlap} exclusion constraint, not
  * by a pre-check: the database lets exactly one of two overlapping bookings commit, and the
  * loser's 23P01 becomes a 409. Bookings for one provider also take a row lock on the provider
@@ -62,6 +65,7 @@ import java.util.stream.Collectors;
 public class AppointmentService {
 
     private static final String EXCLUSION_VIOLATION = "23P01";
+    private static final String PATIENT_OVERLAP = "no_patient_overlap";
     private static final Sort ORDER = Sort.by(Sort.Order.desc("startTime"), Sort.Order.asc("id"));
 
     private final AppointmentRepository appointments;
@@ -107,36 +111,90 @@ public class AppointmentService {
             }
         }
 
-        Instant now = clock.instant();
-        if (!start.isAfter(now)) {
-            throw AppointmentProblems.startInPast();
-        }
-        users.findByIdAndDeletedAtIsNull(patientId)
-                .filter(user -> user.getRole() == Role.PATIENT && user.getStatus() == UserStatus.ACTIVE)
-                .orElseThrow(AppointmentProblems::notAPatient);
-        ProviderProfile provider = providers.findBookable(request.providerId())
-                .orElseThrow(AppointmentProblems::unknownProvider);
-        providers.findForUpdate(provider.getId());
-        Instant end = SlotRules.endOfSlot(schedules.findAllByProviderId(provider.getId()), provider.zone(), start)
-                .orElseThrow(AppointmentProblems::outsideSchedule);
-
-        Appointment appointment = Appointment.request(patientId, provider.getId(), start, end, request.reason(), now);
-        try {
-            appointments.saveAndFlush(appointment);
-        } catch (DataIntegrityViolationException e) {
-            if (NestedExceptionUtils.getMostSpecificCause(e) instanceof SQLException sql
-                    && EXCLUSION_VIOLATION.equals(sql.getSQLState())) {
-                throw AppointmentProblems.slotUnavailable();
-            }
-            throw e;
-        }
-        audit(appointment, null, AppointmentStatus.REQUESTED, caller, now);
+        Appointment appointment = reserve(caller, patientId, request.providerId(), start, request.reason(), null,
+                clock.instant());
 
         if (idempotencyKey != null) {
             idempotency.complete(caller.id(), idempotencyKey, requestHash, HttpStatus.CREATED.value(),
                     json.writeValueAsString(Map.of("appointmentId", appointment.getId())));
         }
         return new Booked(response(appointment), false);
+    }
+
+    /**
+     * Moves an appointment to another free slot with the same provider: the old one is
+     * cancelled and a new REQUESTED one is booked in one transaction, so if the new slot is
+     * taken (or any limit refuses it) nothing changes. The provider confirms the new time.
+     * Its patient or an admin, before it starts; the old appointment does not count against
+     * the limits.
+     */
+    @Transactional
+    public AppointmentResponse reschedule(CurrentUser caller, UUID id, RescheduleRequest request) {
+        Appointment old = lockVisible(caller, id);
+        if (caller.role() == Role.PROVIDER) {
+            throw new AccessDeniedException("Providers cancel instead of rescheduling");
+        }
+        if (!old.getStatus().canBecome(AppointmentStatus.CANCELLED)) {
+            throw AppointmentProblems.invalidTransition(old.getStatus(), AppointmentStatus.CANCELLED);
+        }
+        Instant now = clock.instant();
+        if (old.hasStarted(now)) {
+            throw AppointmentProblems.alreadyStarted();
+        }
+        Instant start = request.startTime().toInstant();
+        if (start.equals(old.getStartTime())) {
+            throw AppointmentProblems.sameSlot();
+        }
+        AppointmentStatus previous = old.moveTo(AppointmentStatus.CANCELLED, now);
+        appointments.saveAndFlush(old);
+        audit(old, previous, AppointmentStatus.CANCELLED, caller, now);
+        Appointment replacement = reserve(caller, old.getPatientId(), old.getProviderId(), start, old.getReason(),
+                old.getId(), now);
+        return response(replacement);
+    }
+
+    /**
+     * Books one slot after the caller-specific checks: limits, the schedule, then the insert,
+     * whose exclusion constraints are the real guarantee. Locks in a fixed order (patient,
+     * then provider) so concurrent bookings and reschedules cannot deadlock.
+     */
+    private Appointment reserve(CurrentUser caller, UUID patientId, UUID providerId, Instant start, String reason,
+                                UUID replaces, Instant now) {
+        BookingLimits.checkStart(start, now);
+        users.findByIdAndDeletedAtIsNull(patientId)
+                .filter(user -> user.getRole() == Role.PATIENT && user.getStatus() == UserStatus.ACTIVE)
+                .orElseThrow(AppointmentProblems::notAPatient);
+        ProviderProfile provider = providers.findBookable(providerId)
+                .orElseThrow(AppointmentProblems::unknownProvider);
+
+        appointments.lockForBooking("patient:" + patientId);
+        if (!caller.isAdmin()) {
+            if (appointments.countActive(patientId, now) >= BookingLimits.MAX_ACTIVE) {
+                throw AppointmentProblems.bookingLimit();
+            }
+            if (appointments.countActiveWithProvider(patientId, provider.getId(), now) >= BookingLimits.MAX_ACTIVE_PER_PROVIDER) {
+                throw AppointmentProblems.providerBookingLimit();
+            }
+        }
+        providers.findForUpdate(provider.getId());
+        Instant end = SlotRules.endOfSlot(schedules.findAllByProviderId(provider.getId()), provider.zone(), start)
+                .orElseThrow(AppointmentProblems::outsideSchedule);
+
+        Appointment appointment = Appointment.request(patientId, provider.getId(), start, end, reason, replaces, now);
+        try {
+            appointments.saveAndFlush(appointment);
+        } catch (DataIntegrityViolationException e) {
+            if (NestedExceptionUtils.getMostSpecificCause(e) instanceof SQLException sql
+                    && EXCLUSION_VIOLATION.equals(sql.getSQLState())) {
+                // The driver names the violated constraint in the message, e.g. ... exclusion constraint "no_patient_overlap".
+                throw sql.getMessage() != null && sql.getMessage().contains('"' + PATIENT_OVERLAP + '"')
+                        ? AppointmentProblems.patientOverlap()
+                        : AppointmentProblems.slotUnavailable();
+            }
+            throw e;
+        }
+        audit(appointment, null, AppointmentStatus.REQUESTED, caller, now);
+        return appointment;
     }
 
     private static UUID bookingPatient(CurrentUser caller, BookAppointmentRequest request) {
@@ -326,7 +384,8 @@ public class AppointmentService {
                     new PatientSummary(patient.getId(), patient.getFirstName(), patient.getLastName()),
                     new ProviderSummary(profile.getId(), providerUser.getFirstName(), providerUser.getLastName(),
                             profile.getSpecialty()),
-                    a.getStartTime(), a.getEndTime(), a.getStatus(), a.getReason(), a.getCreatedAt(), a.getUpdatedAt());
+                    a.getStartTime(), a.getEndTime(), a.getStatus(), a.getReason(), a.getRescheduledFrom(),
+                    a.getCreatedAt(), a.getUpdatedAt());
         }).toList();
     }
 }

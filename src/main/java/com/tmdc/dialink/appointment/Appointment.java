@@ -59,8 +59,18 @@ public class Appointment {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    /** The appointment this one replaced when it was rescheduled, or null. */
+    @Column(name = "rescheduled_from", updatable = false)
+    private UUID rescheduledFrom;
+
     static Appointment request(UUID patientId, UUID providerId, Instant start, Instant end, String reason, Instant now) {
+        return request(patientId, providerId, start, end, reason, null, now);
+    }
+
+    static Appointment request(UUID patientId, UUID providerId, Instant start, Instant end, String reason,
+                               UUID rescheduledFrom, Instant now) {
         Appointment appointment = new Appointment();
+        appointment.rescheduledFrom = rescheduledFrom;
         appointment.id = Ids.newId();
         appointment.patientId = patientId;
         appointment.providerId = providerId;

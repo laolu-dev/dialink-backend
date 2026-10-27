@@ -95,7 +95,8 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
         LIST_PROVIDERS, GET_PROVIDER, CREATE_PROVIDER_PROFILE, UPDATE_PROVIDER_PROFILE,
         LIST_SCHEDULES, ADD_SCHEDULE_TO_OWN_PROFILE,
         BOOK_APPOINTMENT, LIST_ALL_APPOINTMENTS, LIST_OWN_APPOINTMENTS, LIST_OTHER_PATIENTS_APPOINTMENTS,
-        GET_APPOINTMENT, CONFIRM_APPOINTMENT, CANCEL_APPOINTMENT, DELETE_REQUESTED_APPOINTMENT
+        GET_APPOINTMENT, CONFIRM_APPOINTMENT, CANCEL_APPOINTMENT, DELETE_REQUESTED_APPOINTMENT,
+        RESCHEDULE_APPOINTMENT, PROVIDER_AVAILABILITY
     }
 
     private Map<Caller, User> users;
@@ -153,7 +154,9 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                 row(Endpoint.GET_APPOINTMENT,              401,      200,    200,     200),
                 row(Endpoint.CONFIRM_APPOINTMENT,          401,      403,    200,     200),
                 row(Endpoint.CANCEL_APPOINTMENT,           401,      200,    200,     200),
-                row(Endpoint.DELETE_REQUESTED_APPOINTMENT, 401,      204,    403,     204)
+                row(Endpoint.DELETE_REQUESTED_APPOINTMENT, 401,      204,    403,     204),
+                row(Endpoint.RESCHEDULE_APPOINTMENT,       401,      201,    403,     201),
+                row(Endpoint.PROVIDER_AVAILABILITY,        401,      200,    200,     200)
         ).flatMap(s -> s);
     }
 
@@ -208,6 +211,10 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             case CONFIRM_APPOINTMENT -> patch("/api/v1/appointments/{id}/confirm", appointmentId);
             case CANCEL_APPOINTMENT -> patch("/api/v1/appointments/{id}/cancel", appointmentId);
             case DELETE_REQUESTED_APPOINTMENT -> delete("/api/v1/appointments/{id}", appointmentId);
+            case RESCHEDULE_APPOINTMENT -> patch("/api/v1/appointments/{id}/reschedule", appointmentId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(json.writeValueAsString(Map.of("startTime", slot(12, 0).toString())));
+            case PROVIDER_AVAILABILITY -> get("/api/v1/providers/{id}/availability", providerProfile.id());
         };
         if (caller != Caller.ANONYMOUS) {
             request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(users.get(caller)));

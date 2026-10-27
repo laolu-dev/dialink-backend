@@ -31,6 +31,16 @@ public final class AppointmentDtos {
         }
     }
 
+    @Schema(description = "Move to another free slot with the same provider.")
+    public record RescheduleRequest(
+            @Schema(description = "New start, ISO-8601 with an offset. Same rules as booking.")
+            @NotNull OffsetDateTime startTime
+    ) {
+    }
+
+    public record SlotResponse(Instant startTime, Instant endTime) {
+    }
+
     public record PatientSummary(UUID id, String firstName, String lastName) {
     }
 
@@ -46,6 +56,8 @@ public final class AppointmentDtos {
             Instant endTime,
             AppointmentStatus status,
             String reason,
+            @Schema(description = "The appointment this one replaced, if it was rescheduled")
+            UUID rescheduledFrom,
             Instant createdAt,
             Instant updatedAt
     ) {

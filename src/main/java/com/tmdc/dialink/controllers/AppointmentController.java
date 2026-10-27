@@ -3,6 +3,7 @@ package com.tmdc.dialink.controllers;
 import com.tmdc.dialink.appointment.AppointmentDtos.AppointmentResponse;
 import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
 import com.tmdc.dialink.appointment.AppointmentDtos.Booked;
+import com.tmdc.dialink.appointment.AppointmentDtos.RescheduleRequest;
 import com.tmdc.dialink.appointment.AppointmentService;
 import com.tmdc.dialink.common.PageResponse;
 import com.tmdc.dialink.idempotency.IdempotencyService;
@@ -61,7 +62,8 @@ public class AppointmentController {
     @ApiResponse(responseCode = "400", description = "Validation failed or malformed Idempotency-Key", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "403", description = "A provider, or a patient booking for someone else", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "409", description = "Slot already taken (slot-unavailable)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    @ApiResponse(responseCode = "422", description = "Start in the past, not a slot in the schedule, unknown provider or patient, or Idempotency-Key reused for a different request", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "Patient already has an appointment then (patient-overlap), or a booking limit is reached", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "422", description = "Start in the past, under 2 hours away (too-soon), over 90 days ahead (too-far-ahead), not a slot in the schedule, unknown provider or patient, or Idempotency-Key reused for a different request", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public ResponseEntity<AppointmentResponse> book(@AuthenticationPrincipal Jwt jwt,
                                                     @Parameter(description = "Client-generated key, 1 to 128 printable ASCII characters, e.g. a UUID")
                                                     @RequestHeader(name = IdempotencyService.HEADER, required = false) String idempotencyKey,
@@ -148,6 +150,23 @@ public class AppointmentController {
     @ApiResponse(responseCode = "409", description = "Not CONFIRMED (invalid-transition) or not started yet (not-started)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public AppointmentResponse markNoShow(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return appointments.markNoShow(CurrentUser.from(jwt), id);
+    }
+
+    @PatchMapping("/{id}/reschedule")
+    @PreAuthorize("hasAnyRole('PATIENT','ADMIN')")
+    @Operation(summary = "Reschedule an appointment", description = "Its patient or an admin, before it starts. Cancels this appointment and books the new slot "
+            + "with the same provider in one step: if the new slot is not available nothing changes. The new appointment is REQUESTED (the provider confirms again) "
+            + "and its rescheduledFrom is this appointment's id. Same rules and limits as booking; this appointment does not count against the limits.")
+    @ApiResponse(responseCode = "201", description = "Rescheduled; the body and Location are the new appointment")
+    @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "A provider", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such appointment, or not the caller's", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "New slot taken, patient busy then, limit reached, not active (invalid-transition) or already started", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "422", description = "New start too soon, too far ahead, not on the schedule, or unchanged", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<AppointmentResponse> reschedule(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                          @Valid @RequestBody RescheduleRequest request) {
+        AppointmentResponse replacement = appointments.reschedule(CurrentUser.from(jwt), id, request);
+        return ResponseEntity.created(URI.create("/api/v1/appointments/" + replacement.id())).body(replacement);
     }
 
     @DeleteMapping("/{id}")

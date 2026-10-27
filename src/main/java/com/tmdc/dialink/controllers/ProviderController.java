@@ -1,5 +1,7 @@
 package com.tmdc.dialink.controllers;
 
+import com.tmdc.dialink.appointment.AppointmentDtos.SlotResponse;
+import com.tmdc.dialink.appointment.AvailabilityService;
 import com.tmdc.dialink.common.PageResponse;
 import com.tmdc.dialink.provider.ProviderDtos.CreateProviderRequest;
 import com.tmdc.dialink.provider.ProviderDtos.ProviderResponse;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @RestController
@@ -45,10 +48,12 @@ public class ProviderController {
 
     private final ProviderService providers;
     private final ScheduleService schedules;
+    private final AvailabilityService availability;
 
-    public ProviderController(ProviderService providers, ScheduleService schedules) {
+    public ProviderController(ProviderService providers, ScheduleService schedules, AvailabilityService availability) {
         this.providers = providers;
         this.schedules = schedules;
+        this.availability = availability;
     }
 
     @GetMapping
@@ -105,6 +110,22 @@ public class ProviderController {
                                                         @RequestParam(defaultValue = "0") @Min(0) int page,
                                                         @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
         return schedules.list(CurrentUser.from(jwt), id, page, size);
+    }
+
+    @GetMapping("/{id}/availability")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "List a provider's free slots", description = "Any signed-in user. Slots from the schedule that can be booked now: "
+            + "at least 2 hours and at most 90 days ahead, and not taken. from and to are dates in the provider's timeZone, both included "
+            + "(default: today there), at most 31 days. Earliest first.")
+    @ApiResponse(responseCode = "200", description = "A page of free slots")
+    @ApiResponse(responseCode = "400", description = "Invalid range, page or size", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such bookable provider", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public PageResponse<SlotResponse> availability(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                   @RequestParam(required = false) LocalDate from,
+                                                   @RequestParam(required = false) LocalDate to,
+                                                   @RequestParam(defaultValue = "0") @Min(0) int page,
+                                                   @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
+        return availability.freeSlots(CurrentUser.from(jwt), id, from, to, page, size);
     }
 
     @PostMapping("/{id}/schedules")
