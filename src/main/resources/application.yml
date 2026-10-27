@@ -5,6 +5,10 @@ spring:
   application:
     name: dialink
 
+  lifecycle:
+    # Finish in-flight requests within the host's SIGTERM grace period (Vercel: 30s).
+    timeout-per-shutdown-phase: 20s
+
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -41,6 +45,8 @@ spring:
       enabled: true
 
 server:
+  # Vercel (and most container hosts) inject PORT; SERVER_PORT still overrides.
+  port: ${PORT:8080}
   error:
     include-stacktrace: never
     include-message: never

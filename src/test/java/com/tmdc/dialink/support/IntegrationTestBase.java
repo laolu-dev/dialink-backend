@@ -38,6 +38,8 @@ public abstract class IntegrationTestBase {
         registry.add("dialink.security.jwt-secret", () -> JWT_SECRET);
         registry.add("dialink.security.phi-encryption-key", () -> PHI_KEY);
         registry.add("spring.flyway.placeholders.app_db_role", () -> APP_ROLE);
+        // dev/prod disable in-app Flyway (CI migrates); tests still migrate their fresh container.
+        registry.add("spring.flyway.enabled", () -> "true");
     }
 
     private static String randomBase64(int bytes) {

@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+# Single image definition used by both GitLab CI (built and scanned) and Vercel (deployed).
+
+FROM eclipse-temurin:21-jdk-noble AS build
+WORKDIR /workspace
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+RUN ./mvnw -B --no-transfer-progress -q dependency:go-offline
+COPY src/ src/
+# Tests run in CI before any deploy; the image build only packages.
+RUN ./mvnw -B --no-transfer-progress -q -DskipTests package \
+ && cp target/dialink-*.jar /workspace/app.jar
+
+# Minimal runtime: no shell, no package manager, runs as non-root (uid 65532).
+FROM gcr.io/distroless/java21-debian13:nonroot
+WORKDIR /app
+COPY --from=build --chown=nonroot:nonroot /workspace/app.jar /app/app.jar
+ENV PORT=8080 \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+EXPOSE 8080
+USER nonroot
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

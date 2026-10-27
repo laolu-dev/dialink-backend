@@ -1,0 +1,184 @@
+# Dialink CI/CD
+#
+#   merge request -> test + scans
+#   push to dev   -> test + scans -> migrate dev DB  -> deploy Vercel dev project
+#   push to main  -> test + scans -> migrate prod DB -> deploy Vercel prod project
+#
+# Setup (CI/CD variables, Vercel projects) is in docs/DEPLOYMENT.md.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Avoid duplicate branch + MR pipelines for the same push.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+stages:
+  - test
+  - scan
+  - migrate
+  - deploy
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  MAVEN_CLI_OPTS: "-B --no-transfer-progress"
+  DOCKER_VERSION: "29.8.2"
+  TRIVY_VERSION: "0.75.0"
+  FLYWAY_VERSION: "12.4.0"
+  VERCEL_CLI_VERSION: "62.1.0"
+  # GitLab's SAST and Secret Detection templates skip merge request pipelines unless enabled.
+  AST_ENABLE_MR_PIPELINES: "true"
+
+include:
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+  - template: Jobs/SAST.gitlab-ci.yml
+
+.docker-service: &docker-service
+  services:
+    - name: docker:${DOCKER_VERSION}-dind
+      alias: docker
+      command: ["--tls=false"]
+
+# --- test -----------------------------------------------------------------
+
+test:
+  stage: test
+  image: eclipse-temurin:21-jdk-noble
+  <<: *docker-service
+  variables:
+    # Testcontainers talks to the dind service.
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+    TESTCONTAINERS_HOST_OVERRIDE: docker
+  cache:
+    key:
+      files: [pom.xml]
+    paths: [.m2/repository]
+  script:
+    - ./mvnw $MAVEN_CLI_OPTS verify
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: target/surefire-reports/TEST-*.xml
+
+# --- scan -----------------------------------------------------------------
+
+build_image:
+  stage: scan
+  image: docker:${DOCKER_VERSION}
+  <<: *docker-service
+  needs: []
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker build -f Dockerfile.vercel -t dialink:$CI_COMMIT_SHORT_SHA .
+    - docker save dialink:$CI_COMMIT_SHORT_SHA -o image.tar
+  artifacts:
+    expire_in: 1 day
+    paths: [image.tar]
+
+trivy_image:
+  stage: scan
+  image:
+    name: aquasec/trivy:${TRIVY_VERSION}
+    entrypoint: [""]
+  needs: [build_image]
+  variables:
+    TRIVY_CACHE_DIR: .trivycache
+  cache:
+    key: trivy
+    paths: [.trivycache]
+  script:
+    # Fail on fixable HIGH/CRITICAL vulnerabilities in OS packages or bundled jars.
+    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --skip-version-check
+
+trivy_repo:
+  stage: scan
+  image:
+    name: aquasec/trivy:${TRIVY_VERSION}
+    entrypoint: [""]
+  needs: []
+  variables:
+    TRIVY_CACHE_DIR: .trivycache
+  cache:
+    key: trivy
+    paths: [.trivycache]
+  script:
+    # Committed secrets and Dockerfile misconfiguration. Dependency CVEs are covered by
+    # trivy_image, which scans the exact jars that ship. --offline-scan stops Trivy from
+    # resolving pom.xml against Maven Central (which rate-limits shared CI IPs).
+    - >
+      trivy fs . --scanners secret,misconfig --offline-scan
+      --file-patterns "dockerfile:Dockerfile.vercel"
+      --exit-code 1 --severity HIGH,CRITICAL --no-progress --skip-version-check
+
+# --- migrate --------------------------------------------------------------
+# Runs as the schema owner. FLYWAY_URL, FLYWAY_USER, FLYWAY_PASSWORD and
+# FLYWAY_PLACEHOLDERS_APP_DB_ROLE are environment-scoped, protected, masked
+# CI/CD variables, so dev and prod get different values and they are only
+# exposed to pipelines on the protected dev/main branches.
+
+.migrate:
+  stage: migrate
+  image:
+    name: flyway/flyway:${FLYWAY_VERSION}-alpine
+    entrypoint: [""]
+  variables:
+    FLYWAY_LOCATIONS: filesystem:src/main/resources/db/migration
+    FLYWAY_CLEAN_DISABLED: "true"
+    FLYWAY_VALIDATE_MIGRATION_NAMING: "true"
+  script:
+    - flyway info
+    - flyway migrate
+
+migrate_dev:
+  extends: .migrate
+  environment:
+    name: dev
+    action: prepare
+  resource_group: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH == "dev"
+
+migrate_prod:
+  extends: .migrate
+  environment:
+    name: production
+    action: prepare
+  resource_group: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# --- deploy ---------------------------------------------------------------
+# VERCEL_TOKEN and VERCEL_ORG_ID are project-wide; VERCEL_PROJECT_ID is
+# environment-scoped (one Vercel project per environment). App secrets live
+# in each Vercel project's environment variables, never in this repo.
+
+.deploy:
+  stage: deploy
+  image: node:24-alpine
+  before_script:
+    - npm install --global --no-fund --no-audit vercel@${VERCEL_CLI_VERSION}
+  script:
+    - vercel deploy --prod --yes --token="$VERCEL_TOKEN"
+
+deploy_dev:
+  extends: .deploy
+  needs: [migrate_dev, test, trivy_image, trivy_repo]
+  environment:
+    name: dev
+  resource_group: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH == "dev"
+
+deploy_prod:
+  extends: .deploy
+  needs: [migrate_prod, test, trivy_image, trivy_repo]
+  environment:
+    name: production
+  resource_group: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

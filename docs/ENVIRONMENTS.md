@@ -12,6 +12,7 @@ Dialink runs as two deployed environments, so testers can try new features witho
 | Data | Synthetic test data only, **never real PHI** | Real data |
 | API docs (Swagger UI) | Public | Disabled |
 | Security controls | Identical to prod | Full |
+| Hosting | Vercel project `dialink-dev` | Vercel project `dialink-prod` |
 
 A third profile, `local`, is for a developer laptop: readable logs, debug logging, Swagger on.
 
@@ -35,7 +36,7 @@ feat/<topic> ──MR──▶ dev ──(testers verify)──MR──▶ main
 
 1. Cut a branch from `dev`: `feat/...`, `fix/...` or `chore/...`.
 2. Open a merge request into `dev`. CI must pass, including the Testcontainers suite.
-3. Merging deploys to the **dev** environment. Flyway applies any new migrations to the dev database first.
+3. Merging deploys to the **dev** environment. The pipeline applies any new migrations to the dev database first (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 4. Testers verify the feature on dev.
 5. When dev is stable, open a merge request from `dev` into `main`.
 6. Merging deploys to **prod**. The same migrations that already ran on dev now run on prod.
@@ -48,7 +49,6 @@ Flyway migrations are forward-only and immutable. Because every migration runs o
 
 ## Still to do
 
-- CI/CD pipeline that deploys `dev` and `main` to their environments (spec Phase 7). Hosting provider is undecided; see `docs/OPEN_QUESTIONS.md`.
+- Merge requests must pass the pipeline before merging: enable **Settings → Merge requests → Pipelines must succeed**.
 - Per-environment JWT issuer claim (`iss`), added with authentication in Phase 3.
 - Per-environment CORS allow-list (Phase 7).
-- GitLab protected branches for `dev` and `main` (no direct pushes, merge requests only).
