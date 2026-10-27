@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test of a deployed Dialink API (dev by default).
+
+Walks every live flow as real HTTP calls: invites, provider setup, booking,
+idempotency, limits, free slots, rescheduling, the appointment lifecycle,
+patient profiles and who-sees-what. Prints one PASS/FAIL line per check and
+exits non-zero if any check fails.
+
+Usage (from the repo root):
+    python3 scripts/smoke-dev.py                       # dialink-dev.vercel.app
+    python3 scripts/smoke-dev.py --base-url http://localhost:8080
+
+It asks for an ADMIN email and password in the terminal (the password is not
+echoed and never printed). Nothing secret is written to the output, so the
+results can be shared. Every run creates new synthetic accounts named
+smoke-<run>-...@example.com with dummy data; accounts are soft-delete only,
+so they stay in the database. Never run it where real patients exist: it
+refuses production-looking hosts.
+
+Standard library only. On macOS use /usr/bin/python3 if another Python
+reports certificate errors.
+"""
+
+import argparse
+import datetime
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zoneinfo
+
+DEFAULT_BASE = "https://dialink-dev.vercel.app"
+ALLOWED_HOSTS = {"dialink-dev.vercel.app", "localhost", "127.0.0.1"}
+ZONE = "Africa/Lagos"
+PASSWORD = "smoke test password " + uuid.uuid4().hex[:8]  # for the synthetic accounts only
+
+
+class Api:
+    def __init__(self, base):
+        self.base = base.rstrip("/") + "/api/v1"
+
+    def call(self, method, path, token=None, body=None, headers=None):
+        h = {"Content-Type": "application/json", "Accept": "application/json"}
+        if token:
+            h["Authorization"] = "Bearer " + token
+        h.update(headers or {})
+        data = json.dumps(body).encode() if body is not None else None
+        request = urllib.request.Request(self.base + path, method=method, headers=h, data=data)
+        try:
+            with urllib.request.urlopen(request, timeout=90) as r:
+                return Response(r.status, r.headers, r.read())
+        except urllib.error.HTTPError as e:
+            return Response(e.code, e.headers, e.read())
+
+
+class Response:
+    def __init__(self, status, headers, raw):
+        self.status = status
+        self.headers = headers
+        try:
+            self.json = json.loads(raw) if raw else None
+        except ValueError:
+            self.json = None
+
+    def get(self, *path):
+        node = self.json
+        for key in path:
+            if isinstance(node, dict):
+                node = node.get(key)
+            elif isinstance(node, list) and isinstance(key, int) and key < len(node):
+                node = node[key]
+            else:
+                return None
+        return node
+
+    @property
+    def problem(self):
+        t = self.get("type") or ""
+        return t.rsplit(":", 1)[-1] if t else ""
+
+
+class Abort(Exception):
+    pass
+
+
+class Checks:
+    def __init__(self):
+        self.passed = 0
+        self.failed = []
+        self.section = ""
+
+    def start(self, title):
+        self.section = title
+        print(f"\n{title}")
+
+    def check(self, name, ok, got="", required=False):
+        mark = "PASS" if ok else "FAIL"
+        print(f"  {mark}  {name}" + ("" if ok else f"  (got {got})"))
+        if ok:
+            self.passed += 1
+        else:
+            self.failed.append(f"{self.section}: {name}")
+            if required:
+                raise Abort(name)
+        return ok
+
+    def status(self, name, response, expected, problem=None, required=False):
+        ok = response.status == expected and (problem is None or response.problem == problem)
+        got = f"{response.status} {response.problem}".strip()
+        return self.check(f"{name} -> {expected}" + (f" {problem}" if problem else ""), ok, got, required)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--base-url", default=DEFAULT_BASE)
+    args = parser.parse_args()
+    host = urllib.parse.urlparse(args.base_url).hostname or ""
+    if host not in ALLOWED_HOSTS:
+        sys.exit(f"Refusing to run against {host!r}: only {', '.join(sorted(ALLOWED_HOSTS))}. "
+                 "This script creates test accounts and must never touch production.")
+
+    api = Api(args.base_url)
+    admin_email = os.environ.get("DIALINK_ADMIN_EMAIL") or input("Admin email: ").strip()
+    admin_password = getpass.getpass("Admin password (not shown): ")
+    run = uuid.uuid4().hex[:6]
+    print(f"Smoke test {run} against {args.base_url}")
+
+    c = Checks()
+    sessions = []  # refresh tokens of sessions this run created, signed out at the end
+    try:
+        run_checks(api, c, run, admin_email, admin_password, sessions)
+    except Abort as e:
+        print(f"\nStopped: a required step failed ({e}).")
+    finally:
+        admin_password = None
+        for refresh in sessions:
+            api.call("POST", "/auth/logout", body={"refreshToken": refresh})
+
+    print(f"\n{c.passed} passed, {len(c.failed)} failed (run {run})")
+    for name in c.failed:
+        print(f"  FAILED: {name}")
+    sys.exit(1 if c.failed else 0)
+
+
+def run_checks(api, c, run, admin_email, admin_password, sessions):
+    def login(email, password, name, required=True):
+        r = api.call("POST", "/auth/login", body={"email": email, "password": password})
+        c.status(name, r, 200, required=required)
+        if r.get("refreshToken"):
+            sessions.append(r.get("refreshToken"))
+        return r.get("accessToken")
+
+    def email(role):
+        return f"smoke-{run}-{role}@example.com"
+
+    # --- accounts ------------------------------------------------------------------
+    c.start("Accounts and invites")
+    admin = login(admin_email, admin_password, "admin signs in")
+
+    def invite_provider(tag, last_name):
+        r = api.call("POST", "/users", admin, {"email": email(tag), "firstName": "Smoke", "lastName": last_name, "role": "PROVIDER"})
+        c.status(f"admin invites provider {tag}", r, 201, required=True)
+        c.check(f"{tag} starts INVITED, with no password", r.get("user", "status") == "INVITED", r.get("user", "status"))
+        token = r.get("invite", "token") or (r.get("invite", "acceptUrl") or "").partition("#token=")[2]
+        return r.get("user", "id"), token
+
+    dr_id, dr_invite = invite_provider("dr", "Provider")
+    c.status("invited provider cannot sign in yet", api.call("POST", "/auth/login", body={"email": email("dr"), "password": PASSWORD}), 401)
+    c.status("provider accepts invite", api.call("POST", "/auth/accept-invite", body={"token": dr_invite, "password": PASSWORD}), 204, required=True)
+    c.status("invite cannot be used twice", api.call("POST", "/auth/accept-invite", body={"token": dr_invite, "password": PASSWORD}), 400, "invalid-invite")
+    dr2_id, dr2_invite = invite_provider("dr2", "Second")
+    api.call("POST", "/auth/accept-invite", body={"token": dr2_invite, "password": PASSWORD})
+
+    for tag in ("p1", "p2"):
+        r = api.call("POST", "/auth/signup", body={"email": email(tag), "password": PASSWORD, "firstName": "Smoke", "lastName": tag.upper()})
+        c.status(f"patient {tag} signs up", r, 201, required=True)
+    p1 = login(email("p1"), PASSWORD, "p1 signs in (mobile)")
+    p2 = login(email("p2"), PASSWORD, "p2 signs in (mobile)")
+    r = api.call("POST", "/auth/login", body={"email": email("p2"), "password": PASSWORD}, headers={"X-Dialink-Client": "web"})
+    cookie = r.headers.get("Set-Cookie") or ""
+    c.check("web sign-in sets an HttpOnly, Secure, SameSite=Strict cookie",
+            r.status == 200 and all(a in cookie for a in ("dialink_refresh=", "HttpOnly", "Secure", "SameSite=Strict")), r.status)
+    c.check("web sign-in keeps the refresh token out of the body", r.status == 200 and r.get("refreshToken") is None)
+    if cookie:
+        jar = cookie.split(";", 1)[0]
+        out = api.call("POST", "/auth/logout", headers={"X-Dialink-Client": "web", "Cookie": jar})
+        c.status("web sign-out with the cookie", out, 204)
+
+    # --- providers -----------------------------------------------------------------
+    c.start("Providers and schedules")
+
+    def provider_profile(user_id, tag):
+        r = api.call("POST", "/providers", admin, {"userId": user_id, "specialty": "General practice",
+                                                  "licenseNumber": f"LIC-SMOKE-{run}-{tag}", "timeZone": ZONE})
+        c.status(f"admin creates profile for {tag}", r, 201, required=True)
+        return r.get("id")
+
+    dr_profile = provider_profile(dr_id, "dr")
+    dr2_profile = provider_profile(dr2_id, "dr2")
+    dr = login(email("dr"), PASSWORD, "provider signs in")
+    dr2 = login(email("dr2"), PASSWORD, "second provider signs in")
+    days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
+    for token, profile, tag in ((dr, dr_profile, "dr"), (dr2, dr2_profile, "dr2")):
+        statuses = [api.call("POST", f"/providers/{profile}/schedules", token,
+                             {"dayOfWeek": d, "startTime": "09:00", "endTime": "17:00", "slotMinutes": 30}).status for d in days]
+        c.check(f"{tag} adds 09:00-17:00 windows for every day", statuses == [201] * 7, statuses, required=True)
+    c.status("provider cannot add to another provider's schedule",
+             api.call("POST", f"/providers/{dr2_profile}/schedules", dr,
+                      {"dayOfWeek": "MONDAY", "startTime": "18:00", "endTime": "19:00", "slotMinutes": 30}), 403)
+    c.status("patient cannot create a provider profile",
+             api.call("POST", "/providers", p1, {"userId": dr_id, "specialty": "X", "licenseNumber": "X", "timeZone": ZONE}), 403)
+    r = api.call("GET", f"/providers/{dr_profile}", p1)
+    c.check("patients see the provider without license or account id",
+            r.status == 200 and r.get("licenseNumber") is None and r.get("userId") is None and r.get("lastName") == "Provider", r.status)
+
+    # --- booking -------------------------------------------------------------------
+    day = datetime.datetime.now(zoneinfo.ZoneInfo(ZONE)).date() + datetime.timedelta(days=3)
+
+    def at(hour, minute=0, d=day):
+        return f"{d}T{hour:02d}:{minute:02d}:00+01:00"
+
+    def utc(hour, minute=0):
+        local = datetime.datetime.combine(day, datetime.time(hour, minute), zoneinfo.ZoneInfo(ZONE))
+        return local.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def book(token, profile, start, key=None, reason="Smoke test booking"):
+        return api.call("POST", "/appointments", token, {"providerId": profile, "startTime": start, "reason": reason},
+                        {"Idempotency-Key": key} if key else None)
+
+    def free(token, profile):
+        r = api.call("GET", f"/providers/{profile}/availability?from={day}&to={day}&size=100", token)
+        return r, [item["startTime"] for item in (r.get("items") or [])]
+
+    c.start(f"Free slots and booking ({day}, {ZONE})")
+    r, starts = free(p1, dr_profile)
+    c.check("16 free slots on an empty day", r.status == 200 and r.get("totalElements") == 16, f"{r.status} {r.get('totalElements')}")
+    key = str(uuid.uuid4())
+    r = book(p1, dr_profile, at(10), key)
+    c.status("p1 books 10:00 with an Idempotency-Key", r, 201, required=True)
+    a1 = r.get("id")
+    c.check("end time follows the 30-minute slot", r.get("endTime") == utc(10, 30), r.get("endTime"))
+    replay = book(p1, dr_profile, at(10), key)
+    c.check("retry with the same key returns the same appointment",
+            replay.status == 201 and replay.get("id") == a1 and replay.headers.get("Idempotent-Replayed") == "true", replay.status)
+    c.status("same key with a different request", book(p1, dr_profile, at(11), key), 422, "idempotency-key-reused")
+    c.status("p2 tries p1's slot", book(p2, dr_profile, at(10)), 409, "slot-unavailable")
+    r, starts = free(p2, dr_profile)
+    c.check("the taken slot disappears from free slots", r.get("totalElements") == 15 and utc(10) not in starts, r.get("totalElements"))
+    c.status("start between slots", book(p1, dr_profile, at(10, 15)), 422, "outside-schedule")
+    c.status("start outside the window", book(p1, dr_profile, at(18)), 422, "outside-schedule")
+    far = day + datetime.timedelta(days=100)
+    c.status("more than 90 days ahead", book(p1, dr_profile, at(10, d=far)), 422, "too-far-ahead")
+    c.status("unknown provider", book(p1, str(uuid.uuid4()), at(10)), 422, "unknown-provider")
+    c.status("providers cannot book", book(dr, dr_profile, at(12)), 403)
+
+    c.start("Booking limits")
+    r = book(p1, dr_profile, at(11))
+    c.status("p1 books a second with the same provider", r, 201)
+    a2 = r.get("id")
+    c.status("a third with the same provider", book(p1, dr_profile, at(12)), 409, "provider-booking-limit")
+    c.status("same time with another provider", book(p1, dr2_profile, at(10)), 409, "patient-overlap")
+
+    # --- who sees what -------------------------------------------------------------
+    c.start("Who sees what")
+    c.status("p1 opens own appointment", api.call("GET", f"/appointments/{a1}", p1), 200)
+    c.status("p2 opens p1's appointment", api.call("GET", f"/appointments/{a1}", p2), 404, "not-found")
+    c.status("p2 cancels p1's appointment", api.call("PATCH", f"/appointments/{a1}/cancel", p2), 404)
+    c.status("other provider opens it", api.call("GET", f"/appointments/{a1}", dr2), 404)
+    c.status("its provider opens it", api.call("GET", f"/appointments/{a1}", dr), 200)
+    r = api.call("GET", f"/appointments/{a1}", dr)
+    p1_id = r.get("patient", "id")
+    c.status("p2 lists p1's appointments", api.call("GET", f"/appointments/user/{p1_id}", p2), 404)
+    r = api.call("GET", f"/appointments/user/{dr_id}", dr)
+    c.check("provider lists their 2 appointments", r.status == 200 and r.get("totalElements") == 2, f"{r.status} {r.get('totalElements')}")
+    c.status("patient lists all appointments", api.call("GET", "/appointments", p1), 403)
+    c.status("admin lists all appointments", api.call("GET", "/appointments?size=1", admin), 200)
+    c.status("p2 reads p1's user record", api.call("GET", f"/users/{p1_id}", p2), 404)
+
+    c.start("Patient profile")
+    c.status("p1 saves a profile", api.call("PUT", f"/users/{p1_id}/patient-profile", p1,
+                                            {"gender": "female", "address": "1 Smoke Test Street", "dateOfBirth": "1990-01-01"}), 201)
+    r = api.call("GET", f"/users/{p1_id}/patient-profile", dr)
+    c.check("p1's provider reads it", r.status == 200 and r.get("address") == "1 Smoke Test Street", r.status)
+    c.status("another provider cannot", api.call("GET", f"/users/{p1_id}/patient-profile", dr2), 404)
+    c.status("p1's provider cannot change it", api.call("PUT", f"/users/{p1_id}/patient-profile", dr, {"gender": "x"}), 403)
+    c.status("p2 cannot read it", api.call("GET", f"/users/{p1_id}/patient-profile", p2), 404)
+
+    # --- lifecycle -----------------------------------------------------------------
+    c.start("Lifecycle")
+    c.status("patient confirms", api.call("PATCH", f"/appointments/{a1}/confirm", p1), 403)
+    c.status("other provider confirms", api.call("PATCH", f"/appointments/{a1}/confirm", dr2), 404)
+    r = api.call("PATCH", f"/appointments/{a1}/confirm", dr)
+    c.check("its provider confirms", r.status == 200 and r.get("status") == "CONFIRMED", r.status)
+    c.status("confirm twice", api.call("PATCH", f"/appointments/{a1}/confirm", dr), 409, "invalid-transition")
+    c.status("p1 deletes a confirmed appointment", api.call("DELETE", f"/appointments/{a1}", p1), 409, "not-deletable")
+    c.status("complete before it starts", api.call("PATCH", f"/appointments/{a1}/complete", dr), 409, "not-started")
+
+    c.start("Rescheduling")
+    r = api.call("PATCH", f"/appointments/{a1}/reschedule", p1, {"startTime": at(14)})
+    c.check("p1 moves 10:00 to 14:00", r.status == 201 and r.get("rescheduledFrom") == a1 and r.get("status") == "REQUESTED", r.status)
+    a3 = r.get("id")
+    c.check("the old appointment is cancelled",
+            api.call("GET", f"/appointments/{a1}", p1).get("status") == "CANCELLED")
+    c.status("provider cannot reschedule", api.call("PATCH", f"/appointments/{a3}/reschedule", dr, {"startTime": at(15)}), 403)
+    r = book(p2, dr_profile, at(10))
+    c.status("p2 books the freed 10:00", r, 201)
+    a4 = r.get("id")
+    c.status("p1 tries to move onto p2's slot", api.call("PATCH", f"/appointments/{a3}/reschedule", p1, {"startTime": at(10)}), 409, "slot-unavailable")
+    c.check("a refused move changes nothing", api.call("GET", f"/appointments/{a3}", p1).get("status") == "REQUESTED")
+
+    c.start("Cancel and delete")
+    c.status("p2 deletes own requested appointment", api.call("DELETE", f"/appointments/{a4}", p2), 204)
+    c.status("deleted appointment is gone", api.call("GET", f"/appointments/{a4}", p2), 404)
+    r = api.call("PATCH", f"/appointments/{a2}/cancel", p1)
+    c.check("p1 cancels 11:00", r.status == 200 and r.get("status") == "CANCELLED", r.status)
+    c.status("cancel twice", api.call("PATCH", f"/appointments/{a2}/cancel", p1), 409, "invalid-transition")
+    c.status("provider cannot delete", api.call("DELETE", f"/appointments/{a3}", dr), 403)
+    c.status("admin deletes the last one", api.call("DELETE", f"/appointments/{a3}", admin), 204)
+    c.status("provider's access to p1's profile ends", api.call("GET", f"/users/{p1_id}/patient-profile", dr), 404)
+    r, starts = free(p1, dr_profile)
+    c.check("all 16 slots are free again", r.get("totalElements") == 16, r.get("totalElements"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)

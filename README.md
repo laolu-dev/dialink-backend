@@ -233,6 +233,16 @@ Tests run against a real PostgreSQL 18 container via Testcontainers, so Docker m
 ./mvnw test
 ```
 
+### Smoke-testing a deployed environment
+
+`scripts/smoke-dev.py` checks a running API end to end over HTTP: invites, provider setup, booking, retries, limits, free slots, rescheduling, the appointment lifecycle, patient profiles and who can see what (74 checks). Run it after a deploy:
+
+```bash
+/usr/bin/python3 scripts/smoke-dev.py
+```
+
+It asks for an admin email and password in the terminal; the password is not shown and nothing secret is printed, so the output can be shared. Use `--base-url http://localhost:8080` for a local run. It only runs against dev or localhost, creates new synthetic `smoke-…@example.com` accounts each time (they remain, as accounts are soft-deleted only), and signs out only the sessions it opened. Python standard library only; on macOS use `/usr/bin/python3` if another Python reports certificate errors.
+
 ---
 
 ## Deployment 🚀
