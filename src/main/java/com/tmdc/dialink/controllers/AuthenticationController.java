@@ -1,4 +1,94 @@
 package com.tmdc.dialink.controllers;
 
+import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
+import com.tmdc.dialink.auth.AuthDtos.RefreshRequest;
+import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
+import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
+import com.tmdc.dialink.auth.AuthDtos.UserResponse;
+import com.tmdc.dialink.auth.AuthService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/auth")
+@Tag(name = "Authentication")
 public class AuthenticationController {
+
+    private static final int MAX_DEVICE_INFO = 255;
+
+    private final AuthService authService;
+
+    public AuthenticationController(AuthService authService) {
+        this.authService = authService;
+    }
+
+    @PostMapping("/signup")
+    @Operation(summary = "Register a patient account", description = "Public. Always creates a PATIENT; provider and admin accounts are created by an admin.")
+    @ApiResponse(responseCode = "201", description = "Account created")
+    @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "Email already registered", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<UserResponse> signup(@Valid @RequestBody SignupRequest request) {
+        UserResponse user = authService.signup(request);
+        return ResponseEntity.created(URI.create("/api/v1/users/" + user.id())).body(user);
+    }
+
+    @PostMapping("/login")
+    @Operation(summary = "Sign in and receive an access token (15 min) and refresh token (14 days)", description = "Public.")
+    @ApiResponse(responseCode = "200", description = "Signed in")
+    @ApiResponse(responseCode = "401", description = "Invalid email or password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public TokenResponse login(@Valid @RequestBody LoginRequest request,
+                               @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return authService.login(request, deviceInfo(userAgent));
+    }
+
+    @PostMapping("/refresh")
+    @Operation(summary = "Exchange a refresh token for a new token pair", description = "Public. The presented refresh token is revoked (rotation). Re-using a rotated token revokes all of the user's sessions.")
+    @ApiResponse(responseCode = "200", description = "New token pair")
+    @ApiResponse(responseCode = "401", description = "Refresh token invalid, expired, revoked or reused", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request,
+                                 @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent) {
+        return authService.refresh(request.refreshToken(), deviceInfo(userAgent));
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Revoke the given refresh token", description = "Public; possession of the refresh token is the credential. Idempotent.")
+    @ApiResponse(responseCode = "204", description = "Revoked (or already invalid)")
+    public ResponseEntity<Void> logout(@Valid @RequestBody RefreshRequest request) {
+        authService.logout(request.refreshToken());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/logout-all")
+    @Operation(summary = "Revoke every refresh token of the signed-in user", security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "204", description = "All sessions revoked")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal Jwt jwt) {
+        authService.logoutAll(UUID.fromString(jwt.getSubject()));
+        return ResponseEntity.noContent().build();
+    }
+
+    private static String deviceInfo(String userAgent) {
+        if (userAgent == null || userAgent.isBlank()) {
+            return null;
+        }
+        return userAgent.length() > MAX_DEVICE_INFO ? userAgent.substring(0, MAX_DEVICE_INFO) : userAgent;
+    }
 }

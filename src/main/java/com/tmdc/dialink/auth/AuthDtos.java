@@ -1,0 +1,71 @@
+package com.tmdc.dialink.auth;
+
+import com.tmdc.dialink.user.Role;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * Request and response bodies for /api/v1/auth. Request records override toString so a
+ * password or token can never be written to a log by accident.
+ */
+public final class AuthDtos {
+
+    private AuthDtos() {
+    }
+
+    public record SignupRequest(
+            @NotBlank @Email @Size(max = 320) String email,
+            @NotBlank @Size(min = 12, max = 128) @Schema(minLength = 12, maxLength = 128) String password,
+            @Pattern(regexp = "^\\+[1-9]\\d{6,14}$", message = "must be E.164, e.g. +2348012345678")
+            String phone
+    ) {
+        @Override
+        public String toString() {
+            return "SignupRequest[***]";
+        }
+    }
+
+    public record LoginRequest(
+            @NotBlank @Size(max = 320) String email,
+            @NotBlank @Size(max = 128) String password
+    ) {
+        @Override
+        public String toString() {
+            return "LoginRequest[***]";
+        }
+    }
+
+    public record RefreshRequest(@NotBlank @Size(max = 128) String refreshToken) {
+        @Override
+        public String toString() {
+            return "RefreshRequest[***]";
+        }
+    }
+
+    public record TokenResponse(
+            String accessToken,
+            String tokenType,
+            long expiresIn,
+            String refreshToken,
+            long refreshExpiresIn
+    ) {
+        static TokenResponse bearer(String accessToken, String refreshToken) {
+            return new TokenResponse(accessToken, "Bearer", AccessTokenService.TTL.toSeconds(),
+                    refreshToken, RefreshTokenService.TTL.toSeconds());
+        }
+
+        @Override
+        public String toString() {
+            return "TokenResponse[***]";
+        }
+    }
+
+    public record UserResponse(UUID id, String email, Role role, Instant createdAt) {
+    }
+}

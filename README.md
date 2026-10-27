@@ -150,6 +150,17 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `PATCH` | `/api/v1/appointments/{id}/confirm` | Confirm an appointment |
 | `DELETE` | `/api/v1/appointments/{id}` | Delete an appointment |
 
+### Authentication
+
+1. `POST /api/v1/auth/signup` with `{ "email", "password", "phone"? }` creates a **patient** account. Passwords must be 12 to 128 characters. Provider and admin accounts are created by an admin, never through signup.
+2. `POST /api/v1/auth/login` returns:
+   - `accessToken`: a JWT valid for 15 minutes. Send it as `Authorization: Bearer <token>`.
+   - `refreshToken`: an opaque token valid for 14 days.
+3. `POST /api/v1/auth/refresh` with `{ "refreshToken" }` returns a **new** pair, and the old refresh token stops working. Presenting an already-used refresh token is treated as theft and signs the user out everywhere.
+4. `POST /api/v1/auth/logout` with `{ "refreshToken" }` ends that session. `POST /api/v1/auth/logout-all` (authenticated) ends every session.
+
+Failed logins always return the same `401`, whether the email is unknown, the password is wrong or the account is suspended. Tokens from one environment are rejected by the others.
+
 ### Accessing API Documentation
 
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
