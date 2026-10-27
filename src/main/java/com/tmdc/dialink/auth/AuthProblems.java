@@ -28,12 +28,6 @@ public final class AuthProblems {
         }
     }
 
-    public static final class EmailAlreadyRegisteredException extends ErrorResponseException {
-        public EmailAlreadyRegisteredException() {
-            super(HttpStatus.CONFLICT, problem(HttpStatus.CONFLICT, "email-already-registered",
-                    "Email already registered", "An account with this email already exists."), null);
-        }
-    }
 
     private static ProblemDetail problem(HttpStatus status, String slug, String title, String detail) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
