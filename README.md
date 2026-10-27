@@ -160,6 +160,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/providers` | admin (attaches a profile to a PROVIDER account) | live |
 | `PUT` | `/api/v1/providers/{id}` | admin | live |
 | `GET` | `/api/v1/providers/{id}/schedules` | any signed-in user | live |
+| `GET` | `/api/v1/providers/{id}/availability` | any signed-in user: free slots (`from`, `to` dates, at most 31 days) | live |
 | `POST` | `/api/v1/providers/{id}/schedules` | that provider, admin | live |
 | `PUT` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
 | `DELETE` | `/api/v1/providers/{id}/schedules/{scheduleId}` | that provider, admin | live |
@@ -171,6 +172,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `PATCH` | `/api/v1/appointments/{id}/cancel` | its patient, its provider, admin | live |
 | `PATCH` | `/api/v1/appointments/{id}/complete` | its provider, admin (once started) | live |
 | `PATCH` | `/api/v1/appointments/{id}/no-show` | its provider, admin (once started) | live |
+| `PATCH` | `/api/v1/appointments/{id}/reschedule` | its patient, admin (before it starts) | live |
 | `DELETE` | `/api/v1/appointments/{id}` | its patient while still `REQUESTED`; admin (soft delete) | live |
 
 A resource that belongs to someone else returns **404**, exactly like one that does not exist, so ids cannot be probed. The exception is a provider's schedule: providers are publicly listed, so changing someone else's schedule is a plain **403**.
@@ -180,6 +182,9 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 ### Appointments
 
 - **Booking:** `POST /api/v1/appointments` with `{ "providerId", "startTime", "reason"? }` (admins add `"patientId"`). `startTime` is ISO-8601 with an offset and must be a slot on the provider's schedule: inside a window for that weekday, in the provider's `timeZone`, on the grid (window start plus whole slots). The end time is the start plus the window's `slotMinutes`. The reason is encrypted at rest. Errors: `422` for a start in the past (`start-in-past`), off the schedule (`outside-schedule`) or an unknown provider; `409 slot-unavailable` if the slot is taken.
+- **Limits:** a slot must start at least **2 hours** and at most **90 days** ahead (`422 too-soon`, `too-far-ahead`). A patient may hold **5** upcoming appointments (requested or confirmed), at most **2** with one provider (`409 booking-limit`, `provider-booking-limit`); admins booking for a patient are exempt from these two counts. A patient can never hold two overlapping appointments, even with different providers (`409 patient-overlap`, enforced by the database).
+- **Free slots:** `GET /api/v1/providers/{id}/availability?from=2026-11-02&to=2026-11-08` lists the slots that can be booked right now (paginated, earliest first). Dates are in the provider's time zone and default to today; taken slots are left out without saying who holds them.
+- **Rescheduling:** `PATCH /api/v1/appointments/{id}/reschedule` with `{ "startTime" }` moves the appointment to another free slot with the same provider, before it starts. The old appointment is cancelled and a new `REQUESTED` one (with `rescheduledFrom` set) is booked in one step: if the new slot is taken or any rule refuses it, nothing changes. Returns `201` with the new appointment; the provider confirms the new time. To change provider, cancel and book again.
 - **No double booking:** a database exclusion constraint lets only one active (`REQUESTED` or `CONFIRMED`) appointment hold a provider's time. Twenty simultaneous bookings of one slot produce one `201` and nineteen `409`s (`AppointmentConcurrencyTest`, run 20 times per build).
 - **Retries:** send `Idempotency-Key: <uuid>` on `POST /api/v1/appointments`. Repeating the same request with the same key within 24 hours returns the original appointment with `201` and `Idempotent-Replayed: true` instead of booking twice. The same key with a different request is `422 idempotency-key-reused`. A request that failed stores nothing, so it can simply be retried.
 - **Lifecycle:** `REQUESTED → CONFIRMED → COMPLETED`, `REQUESTED → CANCELLED`, `CONFIRMED → CANCELLED`, `CONFIRMED → NO_SHOW`. Anything else is `409 invalid-transition`. Completed and no-show need the start time to have passed. `DELETE` hides the appointment and cancels it if still active; patients may only delete a `REQUESTED` one (cancel a confirmed one instead).
