@@ -14,6 +14,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Find a JDK 21 before asking for any secrets: the build refuses other versions.
+java_major() { "$1/bin/java" -version 2>&1 | sed -nE '1s/.*version "([0-9]+).*/\1/p'; }
+if [[ -z "${JAVA_HOME:-}" || "$(java_major "$JAVA_HOME")" != "21" ]]; then
+  JAVA_HOME="$(/usr/libexec/java_home -v 21 2>/dev/null || true)"
+  [[ -n "$JAVA_HOME" ]] || { echo "Error: JDK 21 not found. Install one or set JAVA_HOME to it." >&2; exit 1; }
+  export JAVA_HOME
+fi
+
 # Answers come from the terminal (SETUP_INPUT is only for testing the script).
 exec 3<"${SETUP_INPUT:-/dev/tty}"
 
@@ -48,7 +56,7 @@ echo >&2; echo "Starting the app once to create the admin..." >&2
 # - local profile, but in-app Flyway off: the app role cannot (and must not) migrate.
 # - no web server, so the process exits as soon as the bootstrap has run.
 # - throwaway JWT/PHI keys: nothing is signed or encrypted during bootstrap.
-SPRING_PROFILES_ACTIVE=local \
+output=$(SPRING_PROFILES_ACTIVE=local \
 SPRING_MAIN_WEB_APPLICATION_TYPE=none \
 SPRING_FLYWAY_ENABLED=false \
 DB_URL="jdbc:postgresql://$PG_HOST/$PG_DB?sslmode=${PGSSLMODE:-require}" \
@@ -58,7 +66,14 @@ JWT_SECRET="$(openssl rand -base64 64 | tr -d '\n')" \
 PHI_ENCRYPTION_KEY="$(openssl rand -base64 32 | tr -d '\n')" \
 BOOTSTRAP_ADMIN_EMAIL="$ADMIN_EMAIL" \
 BOOTSTRAP_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-  ./mvnw -q -B spring-boot:run 2>&1 | grep -E --line-buffered 'Bootstrapped first ADMIN|Admin bootstrap skipped|APPLICATION FAILED|ERROR' || true
+  ./mvnw -q -B spring-boot:run 2>&1 \
+  | { grep -E --line-buffered 'Bootstrapped first ADMIN|Admin bootstrap skipped|APPLICATION FAILED|ERROR' || true; } \
+  | tee /dev/stderr) || true
 
 unset APP_PASSWORD ADMIN_PASSWORD
+# spring-boot:run exits 0 even when the app fails to start, so judge by the app's own log line.
+if ! grep -qE 'Bootstrapped first ADMIN|Admin bootstrap skipped' <<<"$output"; then
+  echo >&2; echo "Failed. No admin was created; see the errors above." >&2
+  exit 1
+fi
 echo >&2; echo "Done. Sign in at POST /api/v1/auth/login with the admin email and password." >&2
