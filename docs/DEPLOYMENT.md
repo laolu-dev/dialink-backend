@@ -88,6 +88,16 @@ It asks for the two Neon connection strings, the app-role password, the Vercel p
 
 The owner credentials go to GitLab only; the app role goes to Vercel only. Never paste secrets into chat, issues or commits.
 
+### 4. First admin account
+
+Only an admin can create provider and admin accounts, so the first admin comes from a one-off script. It runs the app once **on your machine**, with no web server, connected as the restricted `dialink_app` role, creates the admin, and exits. It does nothing if an admin already exists.
+
+```bash
+scripts/bootstrap-admin.sh
+```
+
+It asks for the environment's pooled connection string (only its host and database are used), the `dialink_app` password, and the new admin's email and password (at least 12 characters, entered twice, hidden). Never set `BOOTSTRAP_ADMIN_EMAIL` or `BOOTSTRAP_ADMIN_PASSWORD` on Vercel.
+
 ## Production: deferred until funded
 
 Prod requires paid plans (HIPAA-covered Neon, Vercel Pro) that are not in place yet. Until they are:
@@ -103,7 +113,7 @@ When funding is in place, in this order:
 3. **Vercel:** move the team to **Pro** and accept the BAA.
 4. **Secrets:** generate the prod `JWT_SECRET` (`openssl rand -base64 64`) and `PHI_ENCRYPTION_KEY` (`openssl rand -base64 32`) **into your password manager first**, with a backup. Losing the PHI key makes encrypted patient data unrecoverable.
 5. **Accounts:** enable two-factor authentication on Neon, Vercel, GitLab and the password manager. Keep prod access to the smallest possible group.
-6. **Variables:** `scripts/setup-environment.sh production`.
+6. **Variables:** `scripts/setup-environment.sh production`, then `scripts/bootstrap-admin.sh` with the prod values.
 7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to `dialink-prod`, and the open legal questions answered.
 8. **Release:** open a merge request from `dev` into `main`.
 
