@@ -1,5 +1,8 @@
 package com.tmdc.dialink.auth;
 
+import com.tmdc.dialink.mfa.MfaService;
+import com.tmdc.dialink.mfa.MfaStep;
+
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
@@ -22,6 +25,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -39,12 +43,13 @@ class AuthServiceTest {
     private final AccessTokenService accessTokens = mock(AccessTokenService.class);
     private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
     private final InviteService invites = mock(InviteService.class);
+    private final MfaService mfa = mock(MfaService.class);
     private AuthService service;
 
     @BeforeEach
     void setUp() {
         when(encoder.encode(anyString())).thenReturn("$argon2id$dummy");
-        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites);
+        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites, mfa);
     }
 
     @Test
@@ -99,6 +104,36 @@ class AuthServiceTest {
         assertThatThrownBy(() -> service.login(new LoginRequest("a@example.com", "right-password"), null))
                 .isInstanceOf(InvalidCredentialsException.class);
         verify(accessTokens, never()).issue(any());
+    }
+
+    @Test
+    void providersAndAdminsGetAnMfaChallengeAndNoTokensAfterTheRightPassword() {
+        for (Role role : new Role[]{Role.PROVIDER, Role.ADMIN}) {
+            User user = User.newPatient(new NewAccount(role + "@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$real", NOW);
+            ReflectionTestUtils.setField(user, "role", role);
+            when(users.findActiveByEmail(role.name().toLowerCase() + "@example.com")).thenReturn(Optional.of(user));
+            when(encoder.matches("right-password", "$argon2id$real")).thenReturn(true);
+            when(mfa.challenge(user)).thenReturn(new MfaService.Challenge(MfaStep.VERIFY, "challenge", NOW.plusSeconds(600)));
+
+            AuthService.LoginOutcome outcome = service.login(new LoginRequest(role + "@example.com", "right-password"), null);
+
+            assertThat(outcome.tokens()).isNull();
+            assertThat(outcome.mfa().mfaRequired()).isEqualTo(MfaStep.VERIFY);
+        }
+        verify(accessTokens, never()).issue(any());
+        verify(refreshTokens, never()).issue(any(), any());
+    }
+
+    @Test
+    void patientsGetTokensWithoutMfa() {
+        User user = User.newPatient(new NewAccount("p@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$real", NOW);
+        when(users.findActiveByEmail("p@example.com")).thenReturn(Optional.of(user));
+        when(encoder.matches("right-password", "$argon2id$real")).thenReturn(true);
+        when(accessTokens.issue(user)).thenReturn("access");
+
+        assertThat(service.login(new LoginRequest("p@example.com", "right-password"), null).tokens().accessToken())
+                .isEqualTo("access");
+        verify(mfa, never()).challenge(any());
     }
 
     @Test

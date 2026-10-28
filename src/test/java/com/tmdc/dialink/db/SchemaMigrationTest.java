@@ -57,7 +57,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V7__account_invites.sql",
                             "V8__appointments_rls.sql",
                             "V9__booking_limits_reschedule.sql",
-                            "V10__rate_limits.sql");
+                            "V10__rate_limits.sql",
+                            "V11__mfa.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
@@ -71,7 +72,7 @@ class SchemaMigrationTest extends IntegrationTestBase {
             assertThat(tables).containsExactlyInAnyOrder(
                     "users", "patient_profiles", "provider_profiles", "provider_schedules",
                     "appointments", "appointment_audit_log", "refresh_tokens", "idempotency_keys",
-                    "account_invites", "rate_limit_counters");
+                    "account_invites", "rate_limit_counters", "mfa_credentials", "mfa_recovery_codes", "mfa_challenges");
         }
 
         @Test
@@ -105,7 +106,10 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "refresh_tokens.replaced_by -> refresh_tokens",
                     "idempotency_keys.user_id -> users",
                     "account_invites.user_id -> users",
-                    "account_invites.created_by -> users");
+                    "account_invites.created_by -> users",
+                    "mfa_credentials.user_id -> users",
+                    "mfa_recovery_codes.user_id -> users",
+                    "mfa_challenges.user_id -> users");
         }
 
         @Test

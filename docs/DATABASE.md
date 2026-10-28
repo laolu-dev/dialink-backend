@@ -56,6 +56,7 @@ V3 fails the migration if the app role does not exist or is a superuser.
 - AES-256-GCM with a random 96-bit nonce per value, key from `PHI_ENCRYPTION_KEY`.
 - Stored as `key version (1 byte) || nonce (12) || ciphertext || tag (16)`. Equal values encrypt differently, so they cannot be matched or searched in SQL.
 - JPA converters in `com.tmdc.dialink.crypto` do the work; entities never see bytes. Keys come from the `KeyProvider` interface, so a KMS can replace the environment variable later.
+- The same encryption protects `mfa_credentials.secret` (authenticator secrets of providers and admins). MFA recovery codes and challenge tokens are stored only as SHA-256 hashes.
 - **Losing `PHI_ENCRYPTION_KEY` makes these columns unrecoverable**, and a database backup is useless without it. Changing the key in an environment without re-encrypting breaks every existing profile read.
 
 ## Row-level security

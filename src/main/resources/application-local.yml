@@ -14,3 +14,8 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+
+# Name shown in authenticator apps, so dev and prod entries are told apart.
+dialink:
+  mfa:
+    issuer: "Dialink Local"

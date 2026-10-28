@@ -24,7 +24,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Browser sessions: the refresh token lives in an HttpOnly cookie, never in a body page scripts can read. */
+/**
+ * Browser sessions: the refresh token lives in an HttpOnly cookie, never in a body page scripts
+ * can read. Uses a patient (no MFA step); MfaFlowTest covers the cookie after MFA.
+ */
 @AutoConfigureMockMvc
 class WebRefreshCookieTest extends IntegrationTestBase {
 
@@ -44,7 +47,7 @@ class WebRefreshCookieTest extends IntegrationTestBase {
     @BeforeEach
     void createUser() {
         email = "web-" + UUID.randomUUID() + "@example.com";
-        accounts.create(new NewAccount(email, "Web", "User", null, Role.PROVIDER), PASSWORD);
+        accounts.create(new NewAccount(email, "Web", "User", null, Role.PATIENT), PASSWORD);
     }
 
     @Test
