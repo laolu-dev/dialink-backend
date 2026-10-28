@@ -177,10 +177,15 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/logout` | public (refresh token) | live |
 | `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
 | `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
+| `POST` | `/api/v1/auth/mfa/enroll` | public (MFA token from login): start authenticator setup | live |
+| `POST` | `/api/v1/auth/mfa/confirm` | public (MFA token): finish setup and sign in | live |
+| `POST` | `/api/v1/auth/mfa/verify` | public (MFA token): authenticator or recovery code, sign in | live |
+| `POST` | `/api/v1/auth/mfa/recovery-codes` | signed-in provider or admin, with a current code | live |
 | `GET` | `/api/v1/users` | admin | live |
 | `GET` | `/api/v1/users/{id}` | yourself; admin: anyone | live |
 | `PATCH` | `/api/v1/users/{id}` | yourself (name, phone); admin: anyone | live |
 | `POST` | `/api/v1/users` | admin: invites an account of any role (the only way to create providers and admins) | live |
+| `POST` | `/api/v1/users/{id}/mfa/reset` | admin, for another provider or admin (lost phone) | live |
 | `POST` | `/api/v1/users/{id}/invite` | admin: new invite link for an account that has not accepted yet | live |
 | `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, a provider they have an appointment with (not cancelled), admin | live |
 | `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
@@ -229,6 +234,16 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 3. `POST /api/v1/auth/refresh` with `{ "refreshToken" }` returns a **new** pair, and the old refresh token stops working. Presenting an already-used refresh token is treated as theft and signs the user out everywhere.
 4. `POST /api/v1/auth/logout` with `{ "refreshToken" }` ends that session. `POST /api/v1/auth/logout-all` (authenticated) ends every session.
 
+**MFA for providers and admins (required).** For them, `login` returns no tokens but `{ "mfaRequired": "ENROLL" | "VERIFY", "mfaToken", "expiresIn" }` (10 minutes):
+
+- `ENROLL` (first sign-in): `POST /auth/mfa/enroll` with `{ "mfaToken" }` returns `secret` and `otpauthUri` (show it as a QR code for an authenticator app). `POST /auth/mfa/confirm` with `{ "mfaToken", "code" }` signs in and returns 10 `recoveryCodes`, shown once.
+- `VERIFY`: `POST /auth/mfa/verify` with `{ "mfaToken", "code" }`, or `{ "mfaToken", "recoveryCode" }` if the phone is lost (each recovery code works once).
+- Codes are 6-digit TOTP (30 s). Each code works once; 5 wrong codes end the step (sign in again). Web clients send `X-Dialink-Client: web` on `confirm`/`verify` to get the refresh cookie.
+- Lost phone and no recovery codes: another admin calls `POST /api/v1/users/{id}/mfa/reset`; the person sets up a new authenticator at the next sign-in. Admins cannot reset their own.
+- Until the web app exists, set up your own account's MFA on dev with `/usr/bin/python3 scripts/mfa-setup.py` (shows the setup key and recovery codes in your terminal only).
+
+Patients sign in with a password only.
+
 Failed logins always return the same `401`, whether the email is unknown, the password is wrong, or the account is suspended or has not accepted its invite. Tokens from one environment are rejected by the others.
 
 ### Invitations (providers and admins)
@@ -264,13 +279,13 @@ Tests run against a real PostgreSQL 18 container via Testcontainers, so Docker m
 
 ### Smoke-testing a deployed environment
 
-`scripts/smoke-dev.py` checks a running API end to end over HTTP: invites, provider setup, booking, retries, limits, free slots, rescheduling, the appointment lifecycle, patient profiles and who can see what (74 checks). Run it after a deploy:
+`scripts/smoke-dev.py` checks a running API end to end over HTTP: invites, provider setup, booking, retries, limits, free slots, rescheduling, the appointment lifecycle, patient profiles and who can see what (82 checks). Run it after a deploy:
 
 ```bash
 /usr/bin/python3 scripts/smoke-dev.py
 ```
 
-It asks for an admin email and password in the terminal; the password is not shown and nothing secret is printed, so the output can be shared. Use `--base-url http://localhost:8080` for a local run. It only runs against dev or localhost, creates new synthetic `smoke-…@example.com` accounts each time (they remain, as accounts are soft-deleted only), and signs out only the sessions it opened. Python standard library only; on macOS use `/usr/bin/python3` if another Python reports certificate errors.
+It asks for an admin email, password and current authenticator code in the terminal (the admin must have run `scripts/mfa-setup.py` once); the password is not shown and nothing secret is printed, so the output can be shared. It enrols the synthetic providers it creates in MFA itself. Use `--base-url http://localhost:8080` for a local run. It only runs against dev or localhost, creates new synthetic `smoke-…@example.com` accounts each time (they remain, as accounts are soft-deleted only), and signs out only the sessions it opened. Python standard library only; on macOS use `/usr/bin/python3` if another Python reports certificate errors.
 
 ---
 
