@@ -1,6 +1,7 @@
 package com.tmdc.dialink.controllers;
 
 import com.tmdc.dialink.common.PageResponse;
+import com.tmdc.dialink.mfa.MfaService;
 import com.tmdc.dialink.security.CurrentUser;
 import com.tmdc.dialink.user.UserDtos.CreateUserRequest;
 import com.tmdc.dialink.user.UserDtos.CreatedUser;
@@ -41,9 +42,11 @@ import java.util.UUID;
 public class UserController {
 
     private final UserService userService;
+    private final MfaService mfaService;
 
-    public UserController(UserService userService) {
+    public UserController(UserService userService, MfaService mfaService) {
         this.userService = userService;
+        this.mfaService = mfaService;
     }
 
     @GetMapping
@@ -102,5 +105,16 @@ public class UserController {
     @ApiResponse(responseCode = "409", description = "The account already has a password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public InviteDetails reissueInvite(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return userService.reissueInvite(CurrentUser.from(jwt), id);
+    }
+
+    @PostMapping("/{id}/mfa/reset")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Reset a provider's or admin's MFA (admin only)", description = "For a lost phone. Deletes their authenticator and recovery codes and ends all their sessions; they set up a new authenticator at the next sign-in. Admins cannot reset their own.")
+    @ApiResponse(responseCode = "204", description = "MFA reset")
+    @ApiResponse(responseCode = "403", description = "Not an admin, or your own account", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such provider or admin", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> resetMfa(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        mfaService.reset(CurrentUser.from(jwt), id);
+        return ResponseEntity.noContent().build();
     }
 }

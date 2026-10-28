@@ -2,12 +2,22 @@ package com.tmdc.dialink.controllers;
 
 import com.tmdc.dialink.auth.AuthDtos.AcceptInviteRequest;
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
+import com.tmdc.dialink.auth.AuthDtos.MfaChallengeResponse;
+import com.tmdc.dialink.auth.AuthDtos.MfaCodeRequest;
+import com.tmdc.dialink.auth.AuthDtos.MfaConfirmRequest;
+import com.tmdc.dialink.auth.AuthDtos.MfaEnrollRequest;
+import com.tmdc.dialink.auth.AuthDtos.MfaEnrollmentResponse;
+import com.tmdc.dialink.auth.AuthDtos.MfaVerifyRequest;
+import com.tmdc.dialink.auth.AuthDtos.RecoveryCodesResponse;
 import com.tmdc.dialink.auth.AuthDtos.RefreshRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
+import com.tmdc.dialink.auth.AuthService.LoginOutcome;
+import com.tmdc.dialink.mfa.MfaService;
+import com.tmdc.dialink.security.CurrentUser;
 import com.tmdc.dialink.auth.RefreshCookie;
 import com.tmdc.dialink.ratelimit.RateLimiter;
 import com.tmdc.dialink.ratelimit.RateLimiter.Limit;
@@ -24,6 +34,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,10 +57,12 @@ public class AuthenticationController {
 
     private final AuthService authService;
     private final RateLimiter rateLimiter;
+    private final MfaService mfaService;
 
-    public AuthenticationController(AuthService authService, RateLimiter rateLimiter) {
+    public AuthenticationController(AuthService authService, RateLimiter rateLimiter, MfaService mfaService) {
         this.authService = authService;
         this.rateLimiter = rateLimiter;
+        this.mfaService = mfaService;
     }
 
     @PostMapping("/signup")
@@ -79,17 +92,79 @@ public class AuthenticationController {
     @Operation(summary = "Sign in and receive an access token (15 min) and refresh token (14 days)",
             description = "Public. Web clients send X-Dialink-Client: web and receive the refresh token as an HttpOnly cookie instead of in the body.")
     @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
-    @ApiResponse(responseCode = "200", description = "Signed in")
+    @ApiResponse(responseCode = "200", description = "Patients: signed in (TokenResponse). Providers and admins: the next MFA step (MfaChallengeResponse), no tokens yet",
+            content = @Content(mediaType = "application/json", schema = @Schema(oneOf = {TokenResponse.class, MfaChallengeResponse.class})))
     @ApiResponse(responseCode = "401", description = "Invalid email or password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
-    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request,
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request,
                                                @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
                                                @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
                                                HttpServletRequest servletRequest) {
         // Both count every attempt, before the password is checked, so guessing is slowed either way.
         rateLimiter.check(Limit.LOGIN_IP, servletRequest.getRemoteAddr());
         rateLimiter.check(Limit.LOGIN_ACCOUNT, request.email());
-        return tokens(authService.login(request, deviceInfo(userAgent)), RefreshCookie.isWebClient(client));
+        LoginOutcome outcome = authService.login(request, deviceInfo(userAgent));
+        if (outcome.mfa() != null) {
+            return ResponseEntity.ok(outcome.mfa());
+        }
+        return tokens(outcome.tokens(), RefreshCookie.isWebClient(client));
+    }
+
+    @PostMapping("/mfa/enroll")
+    @Operation(summary = "Start setting up an authenticator (providers and admins)",
+            description = "Public; the mfaToken from login (mfaRequired: ENROLL) is the credential. Returns a new secret to show as a QR code. Calling it again replaces a secret that was never confirmed.")
+    @ApiResponse(responseCode = "200", description = "Secret and otpauth URI")
+    @ApiResponse(responseCode = "401", description = "The MFA step expired or was used; sign in again", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public MfaEnrollmentResponse enrollMfa(@Valid @RequestBody MfaEnrollRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.MFA_IP, servletRequest.getRemoteAddr());
+        return authService.startMfaEnrollment(request.mfaToken());
+    }
+
+    @PostMapping("/mfa/confirm")
+    @Operation(summary = "Finish setting up the authenticator and sign in",
+            description = "Public; the mfaToken from login is the credential. The first valid code confirms the authenticator. The response carries the tokens and 10 recovery codes, shown only this once. Web clients (X-Dialink-Client: web) get the refresh token as a cookie.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
+    @ApiResponse(responseCode = "200", description = "Signed in, with recoveryCodes")
+    @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Wrong code (invalid-mfa-code), or the step expired, was used or had 5 wrong codes (mfa-challenge-expired)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<TokenResponse> confirmMfa(@Valid @RequestBody MfaConfirmRequest request,
+                                                    @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                                    @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                                    HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.MFA_IP, servletRequest.getRemoteAddr());
+        return tokens(authService.confirmMfaEnrollment(request.mfaToken(), request.code(), deviceInfo(userAgent)),
+                RefreshCookie.isWebClient(client));
+    }
+
+    @PostMapping("/mfa/verify")
+    @Operation(summary = "Enter the authenticator code (or a recovery code) and sign in",
+            description = "Public; the mfaToken from login (mfaRequired: VERIFY) is the credential. Each code works once; 5 wrong codes end the step. A recovery code works once and the response says how many are left.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
+    @ApiResponse(responseCode = "200", description = "Signed in")
+    @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Wrong code (invalid-mfa-code), or the step expired, was used or had 5 wrong codes (mfa-challenge-expired)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<TokenResponse> verifyMfa(@Valid @RequestBody MfaVerifyRequest request,
+                                                   @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                                   @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                                   HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.MFA_IP, servletRequest.getRemoteAddr());
+        String recoveryCode = request.recoveryCode() == null || request.recoveryCode().isBlank() ? null : request.recoveryCode();
+        return tokens(authService.verifyMfa(request.mfaToken(), request.code(), recoveryCode, deviceInfo(userAgent)),
+                RefreshCookie.isWebClient(client));
+    }
+
+    @PostMapping("/mfa/recovery-codes")
+    @PreAuthorize("hasAnyRole('PROVIDER','ADMIN')")
+    @Operation(summary = "Replace your recovery codes", description = "Signed-in providers and admins. Needs a current authenticator code. All old codes stop working.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "200", description = "10 new recovery codes, shown only this once")
+    @ApiResponse(responseCode = "401", description = "Missing token, or wrong code", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "Patients", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public RecoveryCodesResponse regenerateRecoveryCodes(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody MfaCodeRequest request) {
+        return new RecoveryCodesResponse(mfaService.regenerateRecoveryCodes(CurrentUser.from(jwt), request.code()));
     }
 
     @PostMapping("/refresh")

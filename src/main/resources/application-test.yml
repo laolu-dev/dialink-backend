@@ -20,3 +20,4 @@ dialink:
     signup-per-ip: 100000
     refresh-per-ip: 100000
     accept-invite-per-ip: 100000
+    mfa-per-ip: 100000

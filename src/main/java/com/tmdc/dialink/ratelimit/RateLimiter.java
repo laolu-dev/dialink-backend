@@ -27,7 +27,7 @@ public class RateLimiter {
 
     /** A limited action and what it is counted per. */
     public enum Limit {
-        LOGIN_ACCOUNT, LOGIN_IP, SIGNUP_IP, REFRESH_IP, ACCEPT_INVITE_IP
+        LOGIN_ACCOUNT, LOGIN_IP, SIGNUP_IP, REFRESH_IP, ACCEPT_INVITE_IP, MFA_IP
     }
 
     private static final String COUNT = """
@@ -77,6 +77,7 @@ public class RateLimiter {
             case SIGNUP_IP -> properties.signupPerIp();
             case REFRESH_IP -> properties.refreshPerIp();
             case ACCEPT_INVITE_IP -> properties.acceptInvitePerIp();
+            case MFA_IP -> properties.mfaPerIp();
         };
     }
 

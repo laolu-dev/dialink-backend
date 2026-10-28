@@ -16,3 +16,8 @@ spring:
     # Migrations run from CI as the schema owner before each deploy (.gitlab-ci.yml).
     # The deployed app only holds the least-privileged app-role credentials.
     enabled: false
+
+# Name shown in authenticator apps, so dev and prod entries are told apart.
+dialink:
+  mfa:
+    issuer: "Dialink Dev"

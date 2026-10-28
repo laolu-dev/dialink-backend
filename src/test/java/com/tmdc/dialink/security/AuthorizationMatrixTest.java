@@ -3,6 +3,7 @@ package com.tmdc.dialink.security;
 import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
 import com.tmdc.dialink.appointment.AppointmentService;
 import com.tmdc.dialink.auth.AccessTokenService;
+import com.tmdc.dialink.mfa.MfaTestSupport;
 import com.tmdc.dialink.patient.PatientDtos.PatientProfileRequest;
 import com.tmdc.dialink.patient.PatientProfileService;
 import com.tmdc.dialink.provider.ProviderDtos.CreateProviderRequest;
@@ -298,8 +299,21 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
             String login = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
                             .content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD))))
                     .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.accessToken").doesNotExist())
+                    .andExpect(jsonPath("$.mfaRequired").value("ENROLL"))
                     .andReturn().getResponse().getContentAsString();
-            String payload = json.readTree(login).get("accessToken").asString().split("\\.")[1];
+            // Providers must set up an authenticator before they get any token.
+            String mfaToken = json.readTree(login).get("mfaToken").asString();
+            String enrolled = mvc.perform(post("/api/v1/auth/mfa/enroll").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("mfaToken", mfaToken))))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            String secret = json.readTree(enrolled).get("secret").asString();
+            String tokens = mvc.perform(post("/api/v1/auth/mfa/confirm").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("mfaToken", mfaToken, "code", MfaTestSupport.codeNow(secret)))))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            String payload = json.readTree(tokens).get("accessToken").asString().split("\\.")[1];
             assertThat(json.readTree(java.util.Base64.getUrlDecoder().decode(payload)).get("role").asString())
                     .isEqualTo("PROVIDER");
         }

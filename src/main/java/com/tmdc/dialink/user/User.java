@@ -125,6 +125,16 @@ public class User {
         return status == UserStatus.INVITED && deletedAt == null;
     }
 
+    /** Providers and admins can see patient data, so they must use a second factor (OPEN_QUESTIONS #16). */
+    public boolean requiresMfa() {
+        return role == Role.PROVIDER || role == Role.ADMIN;
+    }
+
+    public void markMfaEnabled(boolean enabled, Instant now) {
+        this.mfaEnabled = enabled;
+        this.updatedAt = now;
+    }
+
     public boolean canAuthenticate() {
         return status == UserStatus.ACTIVE && deletedAt == null;
     }
