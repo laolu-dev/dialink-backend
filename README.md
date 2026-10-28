@@ -94,6 +94,9 @@ All secrets and connection details are read from environment variables only. Not
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | local only | Optional schema-owner credentials for in-app migrations on a laptop. In dev and prod, CI runs migrations and the app never holds owner credentials (see `docs/DEPLOYMENT.md`) |
 | `WEB_BASE_URL` | no | The admin/provider web app's address, e.g. `https://admin.example.com`. Invite links point at `<WEB_BASE_URL>/accept-invite`. If unset, the admin receives the bare invite token instead of a link |
 | `CORS_ALLOWED_ORIGINS` | no | Comma-separated browser origins of the admin/provider web apps, e.g. `https://admin.example.com`. Exact `https://` origins only (plain `http` only for `localhost`); a wildcard or path stops startup. Empty (default): no cross-origin access. Not needed when the web app proxies `/api/*` on its own domain |
+| `TRACING_EXPORT_ENABLED` | no | `true` sends traces to `TRACING_OTLP_ENDPOINT`. Default `false`: spans are still created, so logs carry `traceId`/`spanId`, but nothing leaves the app. Sending traces to a service is a third party receiving data (`docs/OPEN_QUESTIONS.md` #31) |
+| `TRACING_OTLP_ENDPOINT` | with export | Full OTLP/HTTP traces URL of the tracing service, e.g. `https://otlp.example.com/v1/traces`. Auth headers go in secret env vars `MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_<NAME>` (e.g. `..._AUTHORIZATION`) |
+| `TRACING_SAMPLING_PROBABILITY` | no | Share of requests traced, `0.0` to `1.0`, default `0.1` |
 | `EMAIL_PROVIDER` | no | How invite emails are sent. `none` (default): nothing is sent and the link is returned to the admin. Amazon SES is planned (`docs/OPEN_QUESTIONS.md` #22) |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
@@ -151,6 +154,10 @@ Per-IP limits are higher than the per-account one because mobile carriers share 
 ### Health and metrics
 
 `GET /actuator/health` (with `/liveness` and `/readiness`) and `GET /actuator/info` are public and return no details. `GET /actuator/metrics` requires an admin access token. No other actuator endpoint is exposed.
+
+### Tracing
+
+Every request gets a W3C trace (`traceparent` headers are honoured and propagated), and log lines carry `traceId` and `spanId`. Span names use route templates (`/api/v1/appointments/{id}`), never bodies. Export over OTLP is off until a tracing service is chosen; turning it on is configuration only (`TRACING_*` variables above). Metrics and logs are never pushed over OTLP.
 
 ### Security headers
 

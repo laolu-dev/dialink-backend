@@ -5,7 +5,7 @@ logging:
     format:
       console: ""
   pattern:
-    console: "%d{HH:mm:ss.SSS} %-5level [%X{requestId:-}] %logger{36} - %msg%n"
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{requestId:-}] [%X{traceId:-}] %logger{36} - %msg%n"
   level:
     com.tmdc.dialink: DEBUG
 
