@@ -93,6 +93,7 @@ All secrets and connection details are read from environment variables only. Not
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | local only | Optional schema-owner credentials for in-app migrations on a laptop. In dev and prod, CI runs migrations and the app never holds owner credentials (see `docs/DEPLOYMENT.md`) |
 | `WEB_BASE_URL` | no | The admin/provider web app's address, e.g. `https://admin.example.com`. Invite links point at `<WEB_BASE_URL>/accept-invite`. If unset, the admin receives the bare invite token instead of a link |
+| `CORS_ALLOWED_ORIGINS` | no | Comma-separated browser origins of the admin/provider web apps, e.g. `https://admin.example.com`. Exact `https://` origins only (plain `http` only for `localhost`); a wildcard or path stops startup. Empty (default): no cross-origin access. Not needed when the web app proxies `/api/*` on its own domain |
 | `EMAIL_PROVIDER` | no | How invite emails are sent. `none` (default): nothing is sent and the link is returned to the admin. Amazon SES is planned (`docs/OPEN_QUESTIONS.md` #22) |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
@@ -132,7 +133,28 @@ Then start the app. Migrations apply on boot. Role setup, grants and rules for a
 
 ### Errors and request IDs
 
-Every error response is RFC 7807 `application/problem+json` with a `requestId` field. Send `X-Request-Id` to correlate a request; one is generated if absent and is always echoed back in the response header.
+Every error response is RFC 7807 `application/problem+json` with a `requestId` field. Send `X-Request-Id` to correlate a request; one is generated if absent and is always echoed back in the response header. Log lines carry the `requestId` and, for signed-in requests, the caller's `userId` (never names, emails or health data).
+
+### Rate limits
+
+The public auth endpoints are limited per minute, counted in the database so the limit holds across every running instance. Over the limit the API returns `429` (`urn:dialink:problem:rate-limited`) with a `Retry-After` header in seconds.
+
+| Endpoint | Limit per minute |
+| :--- | :--- |
+| `POST /auth/login` | 5 per account (whatever the IP) and 20 per IP |
+| `POST /auth/signup` | 5 per IP |
+| `POST /auth/refresh` | 30 per IP |
+| `POST /auth/accept-invite` | 10 per IP |
+
+Per-IP limits are higher than the per-account one because mobile carriers share one IP between many users. Values are `dialink.rate-limits.*` (`RateLimitProperties`).
+
+### Health and metrics
+
+`GET /actuator/health` (with `/liveness` and `/readiness`) and `GET /actuator/info` are public and return no details. `GET /actuator/metrics` requires an admin access token. No other actuator endpoint is exposed.
+
+### Security headers
+
+Every response carries `Content-Security-Policy` (nothing may load or frame an API response), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, plus `Strict-Transport-Security` (one year, subdomains) on HTTPS. TLS ends at Vercel's edge, which redirects plain HTTP to HTTPS, so the app never serves PHI over plain HTTP.
 
 ---
 
