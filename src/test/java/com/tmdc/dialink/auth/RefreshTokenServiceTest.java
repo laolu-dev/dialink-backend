@@ -1,5 +1,7 @@
 package com.tmdc.dialink.auth;
 
+import com.tmdc.dialink.user.UserRepository;
+
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -23,7 +25,8 @@ class RefreshTokenServiceTest {
     private static final Instant NOW = Instant.parse("2026-10-17T10:00:00Z");
 
     private final RefreshTokenRepository repository = mock(RefreshTokenRepository.class);
-    private final RefreshTokenService service = new RefreshTokenService(repository, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final UserRepository users = mock(UserRepository.class);
+    private final RefreshTokenService service = new RefreshTokenService(repository, users, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test
     void issueStoresOnlyTheHashWithFourteenDayExpiry() {

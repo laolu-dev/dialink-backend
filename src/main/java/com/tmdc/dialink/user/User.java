@@ -63,6 +63,13 @@ public class User {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    /**
+     * Copied into every access token. Only the database changes it (UserRepository#endSessions),
+     * never an entity save, so a stale entity cannot undo an increment.
+     */
+    @Column(name = "token_version", nullable = false, updatable = false)
+    private int tokenVersion;
+
     /** Public signup only ever creates patients (spec 6). */
     public static User newPatient(NewAccount account, String passwordHash, Instant now) {
         return create(account.withRole(Role.PATIENT), passwordHash, now);

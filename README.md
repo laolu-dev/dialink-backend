@@ -244,6 +244,8 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 
 Patients sign in with a password only.
 
+Access tokens are also checked against the account on every request: suspending, deleting or changing the role of an account, signing out everywhere, or resetting someone's MFA stops their access tokens immediately, not when they expire.
+
 Failed logins always return the same `401`, whether the email is unknown, the password is wrong, or the account is suspended or has not accepted its invite. Tokens from one environment are rejected by the others.
 
 ### Invitations (providers and admins)

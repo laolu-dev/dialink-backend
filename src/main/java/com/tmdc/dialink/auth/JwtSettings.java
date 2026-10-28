@@ -12,6 +12,8 @@ public record JwtSettings(String issuer) {
 
     public static final String AUDIENCE = "dialink-api";
     public static final String ROLE_CLAIM = "role";
+    /** The user\'s token_version when the token was issued; see AccountStillValid. */
+    public static final String TOKEN_VERSION_CLAIM = "tv";
 
     public static JwtSettings forEnvironment(DeploymentEnvironment environment) {
         return new JwtSettings("dialink-" + environment.name().toLowerCase(Locale.ROOT));

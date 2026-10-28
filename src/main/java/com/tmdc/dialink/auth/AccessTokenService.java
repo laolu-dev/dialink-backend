@@ -37,6 +37,7 @@ public class AccessTokenService {
                 .audience(List.of(JwtSettings.AUDIENCE))
                 .subject(user.getId().toString())
                 .claim(JwtSettings.ROLE_CLAIM, user.getRole().name())
+                .claim(JwtSettings.TOKEN_VERSION_CLAIM, user.getTokenVersion())
                 .issuedAt(now)
                 .expiresAt(now.plus(TTL))
                 .id(Ids.newId().toString())

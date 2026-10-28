@@ -2,6 +2,7 @@ package com.tmdc.dialink.auth;
 
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.common.OpaqueTokens;
+import com.tmdc.dialink.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -25,10 +26,12 @@ public class RefreshTokenService {
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
 
     private final RefreshTokenRepository repository;
+    private final UserRepository users;
     private final Clock clock;
 
-    public RefreshTokenService(RefreshTokenRepository repository, Clock clock) {
+    public RefreshTokenService(RefreshTokenRepository repository, UserRepository users, Clock clock) {
         this.repository = repository;
+        this.users = users;
         this.clock = clock;
     }
 
@@ -58,7 +61,7 @@ public class RefreshTokenService {
                 .orElseThrow(InvalidRefreshTokenException::new);
 
         if (current.isRevoked()) {
-            int revoked = repository.revokeAllForUser(current.getUserId(), now);
+            int revoked = endAllSessions(current.getUserId(), now);
             log.warn("Refresh token reuse detected; revoked {} active session(s) for user {}",
                     revoked, current.getUserId());
             throw new InvalidRefreshTokenException();
@@ -81,9 +84,15 @@ public class RefreshTokenService {
         repository.findForUpdateByHash(hash(raw)).ifPresent(token -> token.revoke(clock.instant()));
     }
 
+    /** Every refresh token of the user, and every access token issued so far (AccountStillValid). */
     @Transactional
     public int revokeAll(UUID userId) {
-        return repository.revokeAllForUser(userId, clock.instant());
+        return endAllSessions(userId, clock.instant());
+    }
+
+    private int endAllSessions(UUID userId, Instant now) {
+        users.endSessions(userId);
+        return repository.revokeAllForUser(userId, now);
     }
 
     private String newRawToken() {

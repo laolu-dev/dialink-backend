@@ -6,6 +6,7 @@ import com.tmdc.dialink.config.SecurityProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -38,7 +39,8 @@ public class JwtConfig {
 
     private static final int MIN_KEY_BYTES = 32;
     private static final List<String> REQUIRED_CLAIMS = List.of(
-            JwtClaimNames.SUB, JwtClaimNames.EXP, JwtClaimNames.IAT, JwtClaimNames.JTI, JwtSettings.ROLE_CLAIM);
+            JwtClaimNames.SUB, JwtClaimNames.EXP, JwtClaimNames.IAT, JwtClaimNames.JTI, JwtSettings.ROLE_CLAIM,
+            JwtSettings.TOKEN_VERSION_CLAIM);
 
     @Bean
     JwtSettings jwtSettings(DeploymentEnvironment environment) {
@@ -65,7 +67,7 @@ public class JwtConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(SecretKey jwtSigningKey, JwtSettings settings, Clock clock) {
+    JwtDecoder jwtDecoder(SecretKey jwtSigningKey, JwtSettings settings, Clock clock, JdbcTemplate jdbc) {
         // Only HS256 is accepted; "alg: none" and algorithm-confusion tokens are rejected.
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSigningKey)
                 .macAlgorithm(MacAlgorithm.HS256)
@@ -77,7 +79,9 @@ public class JwtConfig {
                 requiredClaims(),
                 timestamps,
                 new JwtIssuerValidator(settings.issuer()),
-                audience()));
+                audience(),
+                // Last, so the database is only read for tokens that are otherwise valid.
+                new AccountStillValid(jdbc)));
         return decoder;
     }
 
