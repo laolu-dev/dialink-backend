@@ -121,7 +121,7 @@ When funding is in place, in this order:
 
 ## Runtime notes
 
-- **Cold starts.** Vercel scales an idle container down (after 5 minutes in production). The first request afterwards waits for the JVM and Spring to start, a few seconds. Startup tuning (Spring AOT / class data sharing) is a possible later improvement.
+- **Cold starts.** Vercel scales an idle container down after 5 minutes (production) and starts it again on the next request. Before class data sharing, the app took about 24 s to start there (4 s on a laptop), and Vercel sometimes answered requests that arrived meanwhile with a 500 (`could not connect to $PORT`) instead of holding them; it has no readiness setting for containers. The image now ships a class-data archive (CDS) recorded at build time, which cut startup by about 28 % locally. If 500s during startup remain, the next step is a small gate in the image that accepts connections at once and holds them until the app is ready; keeping the app warm with a ping is the fallback (OPEN_QUESTIONS #11).
 - **Stateless.** Nothing on the container's disk survives. All state lives in PostgreSQL.
 - **Shutdown.** Vercel sends `SIGTERM` with a 30-second grace period. Spring drains in-flight requests for up to 20 seconds.
 - **Client IPs.** The app trusts `X-Forwarded-*` from Vercel's proxy (`forward-headers-strategy: framework`), so audit rows and rate limits see the real client IP.

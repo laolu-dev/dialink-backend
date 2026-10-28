@@ -9,14 +9,34 @@ RUN ./mvnw -B --no-transfer-progress -q dependency:go-offline
 COPY src/ src/
 # Tests run in CI before any deploy; the image build only packages.
 RUN ./mvnw -B --no-transfer-progress -q -DskipTests package \
- && cp target/dialink-*.jar /workspace/app.jar
+ && cp target/dialink-*.jar /workspace/app.jar \
+ && java -Djarmode=tools -jar /workspace/app.jar extract --destination /workspace/extracted
 
 # Minimal runtime: no shell, no package manager, runs as non-root (uid 65532).
 FROM gcr.io/distroless/java21-debian13:nonroot
 WORKDIR /app
-COPY --from=build --chown=nonroot:nonroot /workspace/app.jar /app/app.jar
-ENV PORT=8080 \
-    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
-EXPOSE 8080
+# The jar unpacked (app jar + lib/) so the class-data archive below can map its classes.
+COPY --from=build --chown=nonroot:nonroot /workspace/extracted/ /app/
 USER nonroot
+
+# Class Data Sharing (CDS) training run: start Spring up to the end of context refresh,
+# then exit, and record every loaded class in /app/app.jsa. Later starts map that archive
+# instead of parsing those classes again, which shortens cold starts on Vercel. It runs on
+# this same runtime JVM (an archive only works with the JVM that wrote it) and needs no
+# database: Hibernate is told not to read JDBC metadata, and nothing connects before
+# refresh ends. All values below are dummies for this build step only, not secrets.
+RUN ["java", "-XX:ArchiveClassesAtExit=/app/app.jsa", \
+     "-Dspring.context.exit=onRefresh", \
+     "-Dspring.profiles.active=prod", \
+     "-DDB_URL=jdbc:postgresql://127.0.0.1:9/cds-training", "-DDB_USERNAME=cds", "-DDB_PASSWORD=cds", \
+     "-DJWT_SECRET=Y2RzLXRyYWluaW5nLW9ubHktbm90LWEtc2VjcmV0LWNkcy10cmFpbmluZy1vbmx5LW5vdC1hLXNlY3JldA==", \
+     "-DPHI_ENCRYPTION_KEY=Y2RzLXRyYWluaW5nLW9ubHktbm90LWEtc2VjcmV0ISE=", \
+     "-Dspring.jpa.hibernate.ddl-auto=none", \
+     "-Dspring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect", \
+     "-Dspring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false", \
+     "-jar", "/app/app.jar"]
+
+ENV PORT=8080 \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -XX:SharedArchiveFile=/app/app.jsa -Xlog:cds=off -Xlog:cds+dynamic=off"
+EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
