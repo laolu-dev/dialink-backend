@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """End-to-end smoke test of a deployed Dialink API (dev by default).
 
-Walks every live flow as real HTTP calls: invites, provider setup, booking,
-idempotency, limits, free slots, rescheduling, the appointment lifecycle,
-patient profiles and who-sees-what. Prints one PASS/FAIL line per check and
+Walks every live flow as real HTTP calls: invites, MFA, provider setup,
+booking, idempotency, limits, free slots, rescheduling, the appointment
+lifecycle, patient profiles and who-sees-what. Prints one PASS/FAIL line per check and
 exits non-zero if any check fails.
 
 Usage (from the repo root):
@@ -11,7 +11,9 @@ Usage (from the repo root):
     python3 scripts/smoke-dev.py --base-url http://localhost:8080
 
 It asks for an ADMIN email and password in the terminal (the password is not
-echoed and never printed). Nothing secret is written to the output, so the
+echoed and never printed), then for the admin's current authenticator code.
+The admin must have set up MFA first (scripts/mfa-setup.py). The synthetic
+providers it creates are enrolled in MFA by the script itself. Nothing secret is written to the output, so the
 results can be shared. Every run creates new synthetic accounts named
 smoke-<run>-...@example.com with dummy data; accounts are soft-delete only,
 so they stay in the database. Never run it where real patients exist: it
@@ -22,11 +24,16 @@ reports certificate errors.
 """
 
 import argparse
+import base64
 import datetime
 import getpass
+import hashlib
+import hmac
 import json
 import os
+import struct
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -85,6 +92,42 @@ class Response:
 
 class Abort(Exception):
     pass
+
+
+def totp(secret, step):
+    """RFC 6238 code, as an authenticator app shows it."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    return "%06d" % ((struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000)
+
+
+def subject(access_token):
+    """The user id inside an access token (read locally, never printed)."""
+    payload = access_token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["sub"]
+
+
+class Authenticator:
+    """The synthetic providers' authenticator: never reuses a time step, like the server requires."""
+
+    def __init__(self, secret):
+        self.secret = secret
+        self.last = None
+
+    def code(self):
+        step = int(time.time()) // 30
+        if self.last is not None and step <= self.last:
+            step = self.last + 1
+            while step > int(time.time()) // 30 + 1:  # stay inside the server's drift window
+                time.sleep(1)
+        self.last = step
+        return totp(self.secret, step)
+
+    def wrong_code(self):
+        now = int(time.time()) // 30
+        valid = {totp(self.secret, now + d) for d in range(-2, 3)}
+        return next("%06d" % i for i in range(1_000_000) if "%06d" % i not in valid)
 
 
 class Checks:
@@ -147,11 +190,31 @@ def main():
 
 
 def run_checks(api, c, run, admin_email, admin_password, sessions):
-    def login(email, password, name, required=True):
-        r = api.call("POST", "/auth/login", body={"email": email, "password": password})
-        c.status(name, r, 200, required=required)
+    authenticators = {}  # email -> Authenticator, for providers this run enrolled
+
+    def keep(r):
         if r.get("refreshToken"):
             sessions.append(r.get("refreshToken"))
+        return r
+
+    def enrol(email, mfa_token):
+        secret = api.call("POST", "/auth/mfa/enroll", body={"mfaToken": mfa_token}).get("secret")
+        authenticators[email] = Authenticator(secret)
+        return keep(api.call("POST", "/auth/mfa/confirm", body={"mfaToken": mfa_token, "code": authenticators[email].code()}))
+
+    def login(email, password, name, required=True):
+        """Signs in, completing MFA for providers and admins; returns the access token."""
+        r = keep(api.call("POST", "/auth/login", body={"email": email, "password": password}))
+        step = r.get("mfaRequired")
+        if step == "ENROLL" and email not in authenticators and email == admin_email:
+            raise Abort("the admin has not set up MFA yet: run scripts/mfa-setup.py first")
+        if step == "ENROLL":
+            r = enrol(email, r.get("mfaToken"))
+        elif step == "VERIFY":
+            code = authenticators[email].code() if email in authenticators \
+                else input("Admin authenticator code: ").strip()
+            r = keep(api.call("POST", "/auth/mfa/verify", body={"mfaToken": r.get("mfaToken"), "code": code}))
+        c.status(name, r, 200, required=required)
         return r.get("accessToken")
 
     def email(role):
@@ -159,7 +222,8 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
 
     # --- accounts ------------------------------------------------------------------
     c.start("Accounts and invites")
-    admin = login(admin_email, admin_password, "admin signs in")
+    admin = login(admin_email, admin_password, "admin signs in (password and authenticator code)")
+    c.status("admin cannot reset their own MFA", api.call("POST", f"/users/{subject(admin)}/mfa/reset", admin), 403)
 
     def invite_provider(tag, last_name):
         r = api.call("POST", "/users", admin, {"email": email(tag), "firstName": "Smoke", "lastName": last_name, "role": "PROVIDER"})
@@ -174,6 +238,34 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     c.status("invite cannot be used twice", api.call("POST", "/auth/accept-invite", body={"token": dr_invite, "password": PASSWORD}), 400, "invalid-invite")
     dr2_id, dr2_invite = invite_provider("dr2", "Second")
     api.call("POST", "/auth/accept-invite", body={"token": dr2_invite, "password": PASSWORD})
+
+    # --- MFA -----------------------------------------------------------------------
+    c.start("MFA (required for providers and admins)")
+    r = api.call("POST", "/auth/login", body={"email": email("dr"), "password": PASSWORD})
+    c.check("provider's first sign-in asks to set up an authenticator, with no tokens",
+            r.status == 200 and r.get("mfaRequired") == "ENROLL" and r.get("accessToken") is None, r.status)
+    mfa_token = r.get("mfaToken")
+    r = api.call("POST", "/auth/mfa/enroll", body={"mfaToken": mfa_token})
+    c.check("enrolment returns a secret and an otpauth:// link",
+            r.status == 200 and (r.get("otpauthUri") or "").startswith("otpauth://totp/"), r.status, required=True)
+    authenticators[email("dr")] = Authenticator(r.get("secret"))
+    c.status("wrong code", api.call("POST", "/auth/mfa/confirm",
+                                    body={"mfaToken": mfa_token, "code": authenticators[email("dr")].wrong_code()}), 401, "invalid-mfa-code")
+    r = keep(api.call("POST", "/auth/mfa/confirm", body={"mfaToken": mfa_token, "code": authenticators[email("dr")].code()}))
+    recovery = r.get("recoveryCodes") or []
+    c.check("right code signs in and returns 10 recovery codes", r.status == 200 and r.get("accessToken") and len(recovery) == 10,
+            r.status, required=True)
+    r = api.call("POST", "/auth/login", body={"email": email("dr"), "password": PASSWORD})
+    c.check("next sign-in asks for the code", r.get("mfaRequired") == "VERIFY", r.get("mfaRequired"))
+    r = keep(api.call("POST", "/auth/mfa/verify", body={"mfaToken": r.get("mfaToken"), "code": authenticators[email("dr")].code()}))
+    c.status("the code signs in", r, 200)
+    dr = r.get("accessToken")
+    r = keep(api.call("POST", "/auth/mfa/verify", body={"mfaToken": api.call("POST", "/auth/login", body={
+        "email": email("dr"), "password": PASSWORD}).get("mfaToken"), "recoveryCode": recovery[0]}))
+    c.check("a recovery code signs in once (9 left)", r.status == 200 and r.get("recoveryCodesRemaining") == 9, r.status)
+    r = api.call("POST", "/auth/mfa/verify", body={"mfaToken": api.call("POST", "/auth/login", body={
+        "email": email("dr"), "password": PASSWORD}).get("mfaToken"), "recoveryCode": recovery[0]})
+    c.status("the same recovery code again", r, 401, "invalid-mfa-code")
 
     for tag in ("p1", "p2"):
         r = api.call("POST", "/auth/signup", body={"email": email(tag), "password": PASSWORD, "firstName": "Smoke", "lastName": tag.upper()})
@@ -201,8 +293,7 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
 
     dr_profile = provider_profile(dr_id, "dr")
     dr2_profile = provider_profile(dr2_id, "dr2")
-    dr = login(email("dr"), PASSWORD, "provider signs in")
-    dr2 = login(email("dr2"), PASSWORD, "second provider signs in")
+    dr2 = login(email("dr2"), PASSWORD, "second provider enrols and signs in")
     days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
     for token, profile, tag in ((dr, dr_profile, "dr"), (dr2, dr2_profile, "dr2")):
         statuses = [api.call("POST", f"/providers/{profile}/schedules", token,

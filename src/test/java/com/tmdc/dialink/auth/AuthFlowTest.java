@@ -62,6 +62,9 @@ class AuthFlowTest extends IntegrationTestBase {
     @Autowired
     JwtSettings jwtSettings;
 
+    @Autowired
+    com.tmdc.dialink.user.UserAccounts accounts;
+
     @Nested
     class Signup {
 
@@ -182,6 +185,15 @@ class AuthFlowTest extends IntegrationTestBase {
     @Nested
     class AccessTokens {
 
+        /** A real account: tokens are also checked against the database (AccountStillValid). */
+        private UUID userId;
+
+        @org.junit.jupiter.api.BeforeEach
+        void account() {
+            userId = accounts.create(new com.tmdc.dialink.user.NewAccount("tokens-" + UUID.randomUUID() + "@example.com",
+                    "Token", "Test", null, com.tmdc.dialink.user.Role.PATIENT), PASSWORD).getId();
+        }
+
         @Test
         void protectedEndpointRequiresAToken() throws Exception {
             mvc.perform(post("/api/v1/auth/logout-all"))
@@ -257,6 +269,16 @@ class AuthFlowTest extends IntegrationTestBase {
             callProtected(token).andExpect(status().isUnauthorized());
         }
 
+        @Test
+        void tokenWithAnOldVersionOrForAnUnknownUserIsRejected() throws Exception {
+            String stale = sign(jwtSigningKey, claims -> claims.claim(JwtSettings.TOKEN_VERSION_CLAIM, -1));
+            callProtected(stale).andExpect(status().isUnauthorized());
+            String missing = sign(jwtSigningKey, claims -> claims.claims(c -> c.remove(JwtSettings.TOKEN_VERSION_CLAIM)));
+            callProtected(missing).andExpect(status().isUnauthorized());
+            String stranger = sign(jwtSigningKey, claims -> claims.subject(UUID.randomUUID().toString()));
+            callProtected(stranger).andExpect(status().isUnauthorized());
+        }
+
         private ResultActions callProtected(String token) throws Exception {
             return mvc.perform(post("/api/v1/auth/logout-all").header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
         }
@@ -266,8 +288,10 @@ class AuthFlowTest extends IntegrationTestBase {
             JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                     .issuer(jwtSettings.issuer())
                     .audience(List.of(JwtSettings.AUDIENCE))
-                    .subject(UUID.randomUUID().toString())
+                    .subject(userId.toString())
                     .claim("role", "PATIENT")
+                    .claim(JwtSettings.TOKEN_VERSION_CLAIM,
+                            jdbc.queryForObject("SELECT token_version FROM users WHERE id = ?", Integer.class, userId))
                     .issuedAt(now)
                     .expiresAt(now.plusSeconds(900))
                     .id(UUID.randomUUID().toString());
