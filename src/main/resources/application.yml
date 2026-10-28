@@ -73,6 +73,31 @@ management:
   info:
     env:
       enabled: false
+  # Tracing (spec 11). Spans are always created, so every log line carries traceId and
+  # spanId, but nothing leaves the app until TRACING_EXPORT_ENABLED=true and an OTLP
+  # endpoint are set (a third party receiving data: OPEN_QUESTIONS #31). Spans name routes
+  # by their template (/api/v1/appointments/{id}), never bodies or PHI.
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}
+    export:
+      enabled: ${TRACING_EXPORT_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # Full traces URL, e.g. https://otlp.example.com/v1/traces. Auth headers come from
+          # MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_<NAME> (secret env vars).
+          endpoint: ${TRACING_OTLP_ENDPOINT:}
+  # Metrics are read from /actuator/metrics; logs go to stdout. Neither is pushed anywhere.
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
 
 # Secure by default: API docs are enabled only by the local and dev profiles.
 springdoc:
