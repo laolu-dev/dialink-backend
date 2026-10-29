@@ -134,7 +134,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: >
           docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:${SEMGREP_VERSION}
-          semgrep scan --config p/java --metrics off --error --quiet src/main
+          semgrep scan --config p/java --metrics off --error src/main
 
   # --- migrate + deploy -----------------------------------------------------
   # Runs as the schema owner. The FLYWAY_* and VERCEL_* secrets are environment secrets
