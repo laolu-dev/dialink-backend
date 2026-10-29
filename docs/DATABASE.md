@@ -33,7 +33,7 @@ ALTER SCHEMA public OWNER TO dialink_owner;
 
 ### Who runs migrations
 
-- **dev and prod:** the GitLab `migrate_*` jobs run the Flyway CLI as the owner role (`FLYWAY_USER`), with `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` naming the app role. In-app Flyway is disabled in these profiles, and the deployed app only knows the app role (`DB_USERNAME`). See [DEPLOYMENT.md](DEPLOYMENT.md).
+- **dev and prod:** the CI `deploy` job runs the Flyway CLI as the owner role (`FLYWAY_USER`), with `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` naming the app role. In-app Flyway is disabled in these profiles, and the deployed app only knows the app role (`DB_USERNAME`). See [DEPLOYMENT.md](DEPLOYMENT.md).
 - **local:** the app runs Flyway on startup. To mirror production locally, set `SPRING_FLYWAY_USER` and `SPRING_FLYWAY_PASSWORD` to an owner role. If they are unset, Flyway runs as `DB_USERNAME`, and V3 skips the grants because owner and app are the same role.
 
 V3 fails the migration if the app role does not exist or is a superuser.
