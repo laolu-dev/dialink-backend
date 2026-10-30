@@ -23,8 +23,8 @@ set -euo pipefail
 
 ENVIRONMENT="${1:-}"
 case "$ENVIRONMENT" in
-  dev)        VERCEL_PROJECT=dialink-dev;  SPRING_PROFILE=dev ;;
-  production) VERCEL_PROJECT=dialink-prod; SPRING_PROFILE=prod ;;
+  dev)        VERCEL_PROJECT=dialink-backend-dev;  SPRING_PROFILE=dev ;;
+  production) VERCEL_PROJECT=dialink-backend-prod; SPRING_PROFILE=prod ;;
   *) echo "Usage: $0 dev|production" >&2; exit 2 ;;
 esac
 

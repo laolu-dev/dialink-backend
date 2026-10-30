@@ -12,7 +12,7 @@ Dialink runs as two deployed environments, so testers can try new features witho
 | Data | Synthetic test data only, **never real PHI** | Real data |
 | API docs (Swagger UI) | Public | Disabled |
 | Security controls | Identical to prod | Full |
-| Hosting | Vercel project `dialink-dev` | Vercel project `dialink-prod` |
+| Hosting | Vercel project `dialink-backend-dev` (`dialink-dev.vercel.app`) | Vercel project `dialink-backend-prod` |
 
 A third profile, `local`, is for a developer laptop: readable logs, debug logging, Swagger on.
 

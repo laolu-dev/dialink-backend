@@ -25,7 +25,7 @@ Each environment has its own Neon project, its own Vercel project and its own se
 | | dev | prod |
 | :--- | :--- | :--- |
 | Neon project | `dialink-dev` (Free plan is fine: synthetic data only) | `dialink-prod` (**Scale plan, HIPAA enabled, BAA accepted**) |
-| Vercel project | `dialink-dev` | `dialink-prod` (**Pro plan, BAA accepted**) |
+| Vercel project | `dialink-backend-dev` (serves `dialink-dev.vercel.app`) | `dialink-backend-prod` (**Pro plan, BAA accepted**) |
 | GitHub environment | `dev` | `production` |
 
 ### 1. Neon (PostgreSQL 18)
@@ -43,7 +43,7 @@ Each environment has its own Neon project, its own Vercel project and its own se
 
 ### 2. Vercel
 
-Create the project (`npx vercel@62.1.0 project add dialink-dev`). Keep **Settings → Functions → Function Region** on **Washington, D.C. (`iad1`)**, matching Neon's N. Virginia region. Collect:
+Create the project (`npx vercel@62.1.0 project add dialink-backend-dev`). Keep **Settings → Functions → Function Region** on **Washington, D.C. (`iad1`)**, matching Neon's N. Virginia region. Collect:
 
 - the **Project ID** (Project Settings → General)
 - the **Team ID** (Team Settings → General)
@@ -108,7 +108,7 @@ Prod requires paid plans (HIPAA-covered Neon, Vercel Pro) that are not in place 
 
 - **No real patient data anywhere.** Dev holds synthetic test accounts only, and testers must not enter real health information.
 - **Do not merge `dev` into `main`.** Without the `production` secrets, the `deploy` job fails on `main`, so nothing half-configured can go live by accident.
-- The empty `dialink-prod` Vercel project can stay as it is; do not add variables to it yet.
+- The empty `dialink-backend-prod` Vercel project can stay as it is; do not add variables to it yet.
 
 When funding is in place, in this order:
 
@@ -118,7 +118,7 @@ When funding is in place, in this order:
 4. **Secrets:** generate the prod `JWT_SECRET` (`openssl rand -base64 64`) and `PHI_ENCRYPTION_KEY` (`openssl rand -base64 32`) **into your password manager first**, with a backup. Losing the PHI key makes encrypted patient data unrecoverable.
 5. **Accounts:** enable two-factor authentication on Neon, Vercel, GitHub and the password manager. Keep prod access to the smallest possible group.
 6. **Variables:** `scripts/setup-environment.sh production`, then `scripts/bootstrap-admin.sh` with the prod values.
-7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to `dialink-prod`, and the open legal questions answered.
+7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to the `dialink-backend-prod` Vercel project, and the open legal questions answered.
 8. **Release:** open a pull request from `dev` into `main`.
 
 ## Runtime notes
