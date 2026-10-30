@@ -32,7 +32,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Browser attacks on the web apps | XSS, clickjacking, CSRF | API responses carry a deny-all CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`; refresh cookie only honoured with the `X-Dialink-Client: web` header; CORS allow-list of exact origins |
 | Information leaks | Stack traces, PHI in logs | RFC 7807 errors without internals; logs carry only request id, trace id and user id; PHI-bearing objects mask `toString` |
 | Double booking and replayed requests | Two patients, one slot; retried POSTs | Database exclusion constraints; `Idempotency-Key` with keyed request hashes |
-| Supply chain | Vulnerable dependency or base image | Trivy scans the repo and the built image, Semgrep SAST and secret detection on every pipeline; distroless non-root runtime image |
+| Supply chain | Vulnerable dependency or base image | Trivy scans the repo and the built image, Semgrep SAST and secret detection on every pipeline; Dependabot alerts between pipelines; distroless non-root runtime image |
 | Traffic floods (DDoS) | Overwhelming the app | Absorbed at Vercel's edge; app-level rate limits on the costly auth endpoints |
 
 ### Trust boundaries
@@ -59,7 +59,7 @@ Impact: every access token becomes invalid at once; apps get a new one with thei
 
 1. `openssl rand -base64 64`
 2. Set it as `JWT_SECRET` in the Vercel project (Production environment of that project).
-3. Redeploy (re-run the latest pipeline's `deploy_dev`, or the prod deploy).
+3. Redeploy: re-run the `deploy` job of the latest pipeline on that environment's branch (`dev` or `main`).
 4. Check: `/actuator/health` is `UP`, and a sign-in and an authenticated request work.
 
 To also end every refresh token (for example after a breach), additionally run, as the schema owner:
