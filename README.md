@@ -159,6 +159,8 @@ Per-IP limits are higher than the per-account one because mobile carriers share 
 
 Every request gets a W3C trace (`traceparent` headers are honoured and propagated), and log lines carry `traceId` and `spanId`. Span names use route templates (`/api/v1/appointments/{id}`), never bodies. Export over OTLP is off until a tracing service is chosen; turning it on is configuration only (`TRACING_*` variables above). Metrics and logs are never pushed over OTLP.
 
+Threat model, key rotation and incident response: [docs/SECURITY.md](docs/SECURITY.md).
+
 ### Security headers
 
 Every response carries `Content-Security-Policy` (nothing may load or frame an API response), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`, plus `Strict-Transport-Security` (one year, subdomains) on HTTPS. TLS ends at Vercel's edge, which redirects plain HTTP to HTTPS, so the app never serves PHI over plain HTTP.
