@@ -98,12 +98,12 @@ public class AppointmentService {
         UUID patientId = bookingPatient(caller, request);
         Instant start = request.startTime().toInstant();
 
-        String requestHash = null;
+        String canonicalRequest = null;
         if (idempotencyKey != null) {
-            requestHash = idempotency.requestHash(String.join("\n", "POST /api/v1/appointments",
+            canonicalRequest = String.join("\n", "POST /api/v1/appointments",
                     request.providerId().toString(), start.toString(), patientId.toString(),
-                    Objects.requireNonNullElse(request.reason(), "")));
-            Stored stored = idempotency.claim(caller.id(), idempotencyKey, requestHash).orElse(null);
+                    Objects.requireNonNullElse(request.reason(), ""));
+            Stored stored = idempotency.claim(caller.id(), idempotencyKey, canonicalRequest).orElse(null);
             if (stored != null) {
                 // The body holds only the id; the appointment is re-read so no PHI is ever stored there.
                 UUID id = UUID.fromString(json.readTree(stored.body()).get("appointmentId").asString());
@@ -115,7 +115,7 @@ public class AppointmentService {
                 clock.instant());
 
         if (idempotencyKey != null) {
-            idempotency.complete(caller.id(), idempotencyKey, requestHash, HttpStatus.CREATED.value(),
+            idempotency.complete(caller.id(), idempotencyKey, canonicalRequest, HttpStatus.CREATED.value(),
                     json.writeValueAsString(Map.of("appointmentId", appointment.getId())));
         }
         return new Booked(response(appointment), false);

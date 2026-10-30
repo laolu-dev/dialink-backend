@@ -91,6 +91,7 @@ All secrets and connection details are read from environment variables only. Not
 | `DB_PASSWORD` | yes | Database password |
 | `JWT_SECRET` | yes | Key used to sign access tokens (generate with `openssl rand -base64 64`) |
 | `PHI_ENCRYPTION_KEY` | yes | Base64-encoded 32-byte AES key for PHI field encryption (`openssl rand -base64 32`) |
+| `PHI_ENCRYPTION_KEY_VERSION` / `PHI_PREVIOUS_KEYS` | rotation only | Version number of `PHI_ENCRYPTION_KEY` (default 1), and retired keys still needed for reading (`1:<key>`). Only set during a key rotation (see `docs/SECURITY.md`) |
 | `SPRING_FLYWAY_USER` / `SPRING_FLYWAY_PASSWORD` | local only | Optional schema-owner credentials for in-app migrations on a laptop. In dev and prod, CI runs migrations and the app never holds owner credentials (see `docs/DEPLOYMENT.md`) |
 | `WEB_BASE_URL` | no | The admin/provider web app's address, e.g. `https://admin.example.com`. Invite links point at `<WEB_BASE_URL>/accept-invite`. If unset, the admin receives the bare invite token instead of a link |
 | `CORS_ALLOWED_ORIGINS` | no | Comma-separated browser origins of the admin/provider web apps, e.g. `https://admin.example.com`. Exact `https://` origins only (plain `http` only for `localhost`); a wildcard or path stops startup. Empty (default): no cross-origin access. Not needed when the web app proxies `/api/*` on its own domain |

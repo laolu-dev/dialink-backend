@@ -21,7 +21,7 @@ class PhiCipherTest {
 
         byte[] stored = cipher.encrypt(plaintext);
 
-        assertThat(stored[0]).isEqualTo((byte) EnvironmentKeyProvider.VERSION);
+        assertThat(stored[0]).isEqualTo((byte) EnvironmentKeyProvider.DEFAULT_VERSION);
         assertThat(stored).hasSize(1 + 12 + plaintext.length + 16);
         assertThat(new String(stored, StandardCharsets.UTF_8)).doesNotContain("Admiralty");
         assertThat(cipher.decrypt(stored)).isEqualTo(plaintext);
@@ -82,8 +82,54 @@ class PhiCipherTest {
         assertThat(strings.convertToEntityAttribute(strings.convertToDatabaseColumn("Ikeja"))).isEqualTo("Ikeja");
     }
 
+    // --- key rotation (OPEN_QUESTIONS #4) ----------------------------------------------
+
+    @Test
+    void rotatedCipherReadsOldValuesAndWritesWithTheNewKey() {
+        String oldKey = randomKey(32);
+        PhiCipher before = new PhiCipher(provider(oldKey));
+        byte[] old = before.encrypt("Ikeja".getBytes(StandardCharsets.UTF_8));
+
+        PhiCipher after = new PhiCipher(rotated(randomKey(32), 2, "1:" + oldKey));
+
+        assertThat(after.decrypt(old)).isEqualTo("Ikeja".getBytes(StandardCharsets.UTF_8));
+        byte[] moved = after.reencrypt(old);
+        assertThat(PhiCipher.versionOf(moved)).isEqualTo(2);
+        assertThat(after.decrypt(moved)).isEqualTo("Ikeja".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> before.decrypt(moved)).hasMessageContaining("version 2");
+    }
+
+    @Test
+    void previousKeysAreListedAndParsedLeniently() {
+        KeyProvider keys = rotated(randomKey(32), 3, " 1:" + randomKey(32) + " , 2:" + randomKey(32) + " ");
+
+        assertThat(keys.currentVersion()).isEqualTo(3);
+        assertThat(keys.versions()).containsExactly(1, 2, 3);
+    }
+
+    @Test
+    void misconfiguredRotationFailsWithoutRevealingKeys() {
+        String key = randomKey(32);
+        assertThatThrownBy(() -> rotated(key, 1, "1:" + randomKey(32)))
+                .hasMessageContaining("configured twice").hasMessageNotContaining(key);
+        assertThatThrownBy(() -> rotated(key, 2, randomKey(32)))
+                .hasMessageContaining("version:base64");
+        assertThatThrownBy(() -> rotated(key, 2, "one:" + randomKey(32)))
+                .hasMessageContaining("version number");
+        assertThatThrownBy(() -> rotated(key, 2, "0:" + randomKey(32)))
+                .hasMessageContaining("1 to 255");
+        assertThatThrownBy(() -> rotated(key, 2, "1:" + randomKey(16)))
+                .hasMessageContaining("version 1").hasMessageContaining("32 bytes");
+        assertThatThrownBy(() -> rotated(key, 300, null))
+                .hasMessageContaining("1 to 255");
+    }
+
+    private static EnvironmentKeyProvider rotated(String currentKey, int version, String previous) {
+        return new EnvironmentKeyProvider(new SecurityProperties("unused", currentKey, version, previous));
+    }
+
     private static EnvironmentKeyProvider provider(String base64Key) {
-        return new EnvironmentKeyProvider(new SecurityProperties("unused", base64Key));
+        return new EnvironmentKeyProvider(new SecurityProperties("unused", base64Key, null, null));
     }
 
     private static String randomKey(int bytes) {

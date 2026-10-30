@@ -59,7 +59,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V9__booking_limits_reschedule.sql",
                             "V10__rate_limits.sql",
                             "V11__mfa.sql",
-                            "V12__token_version.sql");
+                            "V12__token_version.sql",
+                            "V13__phi_key_rotation.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
