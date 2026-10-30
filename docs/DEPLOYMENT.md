@@ -53,7 +53,7 @@ Testers' mobile builds need to reach the dev API, so do not enable Vercel Deploy
 
 ### 3. Variables: run the setup script
 
-First create the GitHub environment (**Settings → Environments → New environment**, named `dev` or `production`) and set **Deployment branches and tags** to the selected branch only (`dev` or `main`), so no other branch can read its secrets. For `production`, also add yourself as a **required reviewer**.
+First create the GitHub environment (**Settings → Environments → New environment**, named `dev` or `production`) and set **Deployment branches and tags** to the selected branch only (`dev` or `main`), so no other branch can read its secrets. For `production`, also add yourself as a **required reviewer** once the account is on a paid plan (GitHub Free does not offer reviewers on private repositories).
 
 With `npx vercel@62.1.0 login` and `gh auth login` done, run:
 
@@ -61,7 +61,7 @@ With `npx vercel@62.1.0 login` and `gh auth login` done, run:
 scripts/setup-environment.sh dev
 ```
 
-It asks for the two Neon connection strings, the app-role password, the Vercel project ID and (on the first run) the Vercel token and team ID. Secret input is hidden and passed to the CLIs on stdin, so nothing is echoed, saved to shell history or written to disk. `DRY_RUN=1` shows what it would set without changing anything. `GITHUB_ONLY=1` writes only the GitHub secrets and leaves Vercel untouched; use it for an environment that already runs, because a normal dev run generates new `JWT_SECRET` and `PHI_ENCRYPTION_KEY` values and the old encrypted dev data would become unreadable.
+It asks for the two Neon connection strings, the app-role password, the Vercel project ID, the Vercel token and the team ID, then checks that all seven CI secrets the workflow reads are set in the GitHub environment. With `GITHUB_ONLY=1` it skips the pooled string and the app-role password, which only Vercel needs. Secret input is hidden and passed to the CLIs on stdin, so nothing is echoed, saved to shell history or written to disk. `DRY_RUN=1` shows what it would set without changing anything. `GITHUB_ONLY=1` writes only the GitHub secrets and leaves Vercel untouched; use it for an environment that already runs, because a normal dev run generates new `JWT_SECRET` and `PHI_ENCRYPTION_KEY` values and the old encrypted dev data would become unreadable.
 
 **Vercel project (runtime, app role only):**
 

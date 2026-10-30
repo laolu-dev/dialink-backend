@@ -33,6 +33,8 @@ APP_ROLE=dialink_app
 DRY_RUN="${DRY_RUN:-0}"
 GITHUB_ONLY="${GITHUB_ONLY:-0}"
 GITHUB_REPO=laolu-dev/dialink-backend
+CI_SECRETS=(FLYWAY_URL FLYWAY_USER FLYWAY_PASSWORD FLYWAY_PLACEHOLDERS_APP_DB_ROLE
+            VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID)
 
 # Answers come from the terminal (SETUP_INPUT is only for testing the script).
 exec 3<"${SETUP_INPUT:-/dev/tty}"
@@ -82,12 +84,20 @@ github_secret() {   # github_secret NAME VALUE (stored in the GitHub environment
 
 # --- collect -------------------------------------------------------------------
 
+# Fail before asking for anything if the GitHub environment is missing.
+if [[ "$DRY_RUN" != 1 ]] && ! gh api "repos/$GITHUB_REPO/environments/$ENVIRONMENT" >/dev/null 2>&1; then
+  echo "Error: GitHub environment '$ENVIRONMENT' not found in $GITHUB_REPO (docs/DEPLOYMENT.md, step 3)." >&2
+  exit 1
+fi
+
 cat >&2 <<EOF
 
 Setting up the "$ENVIRONMENT" environment (Vercel project: $VERCEL_PROJECT).
 Paste values when asked; secret input is hidden. Get them from:
-  Neon  -> project -> Connect -> role neondb_owner (toggle "Connection pooling")
+  Neon   -> project -> Connect -> role neondb_owner (toggle "Connection pooling")
   Vercel -> $VERCEL_PROJECT -> Settings -> General -> Project ID
+  Vercel -> Account Settings -> Tokens (a token scoped to the team, with an expiry)
+  Vercel -> Team Settings -> General -> Team ID
 
 EOF
 
@@ -118,11 +128,8 @@ else
   PHI_KEY="$(openssl rand -base64 32 | tr -d '\n')"
 fi
 
-read -r -u 3 -p "Also set VERCEL_TOKEN and VERCEL_ORG_ID (first run for this environment)? [y/N]: " SHARED
-if [[ "$SHARED" =~ ^[Yy]$ ]]; then
-  VERCEL_TOKEN="$(ask_secret "Vercel token (Account Settings -> Tokens)")"
-  VERCEL_ORG_ID="$(ask_plain "Vercel Team ID (team_...)")"
-fi
+VERCEL_TOKEN="$(ask_secret "Vercel token (Account Settings -> Tokens)")"
+VERCEL_ORG_ID="$(ask_plain "Vercel Team ID (Team Settings -> General, team_...)")"
 
 # --- write ---------------------------------------------------------------------
 
@@ -144,10 +151,21 @@ github_secret FLYWAY_USER "$OWNER_USER"
 github_secret FLYWAY_PASSWORD "$OWNER_PASSWORD"
 github_secret FLYWAY_PLACEHOLDERS_APP_DB_ROLE "$APP_ROLE"
 
-if [[ "${SHARED:-}" =~ ^[Yy]$ ]]; then
-  github_secret VERCEL_TOKEN "$VERCEL_TOKEN"
-  github_secret VERCEL_ORG_ID "$VERCEL_ORG_ID"
-fi
+github_secret VERCEL_TOKEN "$VERCEL_TOKEN"
+github_secret VERCEL_ORG_ID "$VERCEL_ORG_ID"
 
 unset OWNER_PASSWORD APP_PASSWORD JWT_SECRET PHI_KEY VERCEL_TOKEN
+
+# Every secret .github/workflows/ci.yml reads in the deploy job must now exist.
+if [[ "$DRY_RUN" != 1 ]]; then
+  stored="$(gh secret list --env "$ENVIRONMENT" --repo "$GITHUB_REPO" --json name --jq '.[].name')"
+  missing=()
+  for name in "${CI_SECRETS[@]}"; do
+    grep -qx "$name" <<<"$stored" || missing+=("$name")
+  done
+  if (( ${#missing[@]} )); then
+    echo "Error: missing in the GitHub environment $ENVIRONMENT: ${missing[*]}" >&2; exit 1
+  fi
+  echo >&2; echo "Checked: all ${#CI_SECRETS[@]} CI secrets are set in the GitHub environment $ENVIRONMENT." >&2
+fi
 echo >&2; echo "Done. $ENVIRONMENT is ready for its first pipeline run." >&2
