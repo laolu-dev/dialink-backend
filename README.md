@@ -293,9 +293,9 @@ It asks for an admin email, password and current authenticator code in the termi
 
 ## Deployment 🚀
 
-The backend is deployed to Vercel as a container by GitLab CI/CD:
+The backend is deployed to Vercel as a container by GitHub Actions:
 
-- Merge requests run the tests and security scans.
+- Pull requests run the tests and security scans.
 - Merging into `dev` migrates the dev database and deploys the testers' environment.
 - Merging into `main` does the same for production.
 

@@ -12,7 +12,7 @@ Dialink runs as two deployed environments, so testers can try new features witho
 | Data | Synthetic test data only, **never real PHI** | Real data |
 | API docs (Swagger UI) | Public | Disabled |
 | Security controls | Identical to prod | Full |
-| Hosting | Vercel project `dialink-dev` | Vercel project `dialink-prod` |
+| Hosting | Vercel project `dialink-backend-dev` (`dialink-backend-dev.vercel.app`) | Vercel project `dialink-backend-prod` |
 
 A third profile, `local`, is for a developer laptop: readable logs, debug logging, Swagger on.
 
@@ -28,17 +28,17 @@ Exactly one of `local`, `dev` or `prod` must be active. The app refuses to start
 ## Promotion flow
 
 ```
-feat/<topic> ──MR──▶ dev ──(testers verify)──MR──▶ main
+feat/<topic> ──PR──▶ dev ──(testers verify)──PR──▶ main
                       │                              │
                       ▼                              ▼
                dev environment                prod environment
 ```
 
 1. Cut a branch from `dev`: `feat/...`, `fix/...` or `chore/...`.
-2. Open a merge request into `dev`. CI must pass, including the Testcontainers suite.
+2. Open a pull request into `dev`. CI must pass, including the Testcontainers suite.
 3. Merging deploys to the **dev** environment. The pipeline applies any new migrations to the dev database first (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 4. Testers verify the feature on dev.
-5. When dev is stable, open a merge request from `dev` into `main`.
+5. When dev is stable, open a pull request from `dev` into `main`.
 6. Merging deploys to **prod**. The same migrations that already ran on dev now run on prod.
 
 Hotfixes branch from `main` (`fix/...`), merge into `main`, then merge `main` back into `dev` so the branches don't diverge.
@@ -49,6 +49,5 @@ Flyway migrations are forward-only and immutable. Because every migration runs o
 
 ## Still to do
 
-- Merge requests must pass the pipeline before merging: enable **Settings → Merge requests → Pipelines must succeed**.
 - Per-environment JWT issuer claim (`iss`), added with authentication in Phase 3.
 - Per-environment CORS allow-list (Phase 7).

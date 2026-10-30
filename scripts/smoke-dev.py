@@ -7,7 +7,7 @@ lifecycle, patient profiles and who-sees-what. Prints one PASS/FAIL line per che
 exits non-zero if any check fails.
 
 Usage (from the repo root):
-    python3 scripts/smoke-dev.py                       # dialink-dev.vercel.app
+    python3 scripts/smoke-dev.py                       # dialink-backend-dev.vercel.app
     python3 scripts/smoke-dev.py --base-url http://localhost:8080
 
 It asks for an ADMIN email and password in the terminal (the password is not
@@ -40,8 +40,8 @@ import urllib.request
 import uuid
 import zoneinfo
 
-DEFAULT_BASE = "https://dialink-dev.vercel.app"
-ALLOWED_HOSTS = {"dialink-dev.vercel.app", "localhost", "127.0.0.1"}
+DEFAULT_BASE = "https://dialink-backend-dev.vercel.app"
+ALLOWED_HOSTS = {"dialink-backend-dev.vercel.app", "localhost", "127.0.0.1"}
 ZONE = "Africa/Lagos"
 PASSWORD = "smoke test password " + uuid.uuid4().hex[:8]  # for the synthetic accounts only
 

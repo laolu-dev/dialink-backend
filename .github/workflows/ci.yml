@@ -1,0 +1,179 @@
+# Dialink CI/CD
+#
+#   pull request  -> test + scans
+#   push to dev   -> test + scans -> migrate dev DB  -> deploy Vercel dev project
+#   push to main  -> test + scans -> migrate prod DB -> deploy Vercel prod project
+#
+# Setup (environment secrets, Vercel projects) is in docs/DEPLOYMENT.md.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the older run. Branch runs are never
+# cancelled, so a deploy cannot be stopped half way.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MAVEN_CLI_OPTS: "-B --no-transfer-progress"
+  TRIVY_VERSION: "0.75.0"
+  GITLEAKS_VERSION: "v8.30.1"
+  SEMGREP_VERSION: "1.183.0"
+  FLYWAY_VERSION: "12.4.0"
+  VERCEL_CLI_VERSION: "62.1.0"
+
+jobs:
+  # Pull requests that change only documentation or helper scripts skip the costly jobs
+  # (tests, image build and image scan). The cheap scans still run. Pushes to dev and main
+  # always run everything, because they deploy.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE_SHA...HEAD" \
+              | grep -qE '^(src/|pom\.xml$|mvnw$|\.mvn/|Dockerfile\.vercel$|\.dockerignore$|\.vercelignore$|vercel\.json$|\.github/)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # --- test -----------------------------------------------------------------
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      # Testcontainers uses the runner's own Docker daemon.
+      - run: ./mvnw $MAVEN_CLI_OPTS verify
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # --- scan -----------------------------------------------------------------
+
+  # Builds the exact image Vercel deploys and scans it in the same job, so the image
+  # never has to be uploaded and downloaded between jobs.
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f Dockerfile.vercel -t dialink:${GITHUB_SHA::8} .
+      - run: docker save dialink:${GITHUB_SHA::8} -o image.tar
+      # Fail on fixable HIGH/CRITICAL vulnerabilities in OS packages or bundled jars.
+      - run: >
+          docker run --rm -v "$PWD:/work" -w /work aquasec/trivy:${TRIVY_VERSION}
+          image --input image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
+          --no-progress --skip-version-check
+
+  trivy_repo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Committed secrets and Dockerfile misconfiguration. Dependency CVEs are covered by
+      # the image job, which scans the exact jars that ship. --offline-scan stops Trivy from
+      # resolving pom.xml against Maven Central (which rate-limits shared CI IPs).
+      - run: >
+          docker run --rm -v "$PWD:/work" -w /work aquasec/trivy:${TRIVY_VERSION}
+          fs . --scanners secret,misconfig --offline-scan
+          --file-patterns "dockerfile:Dockerfile.vercel"
+          --exit-code 1 --severity HIGH,CRITICAL --no-progress --skip-version-check
+
+  # Secrets in the commits this run adds (replaces GitLab Secret Detection).
+  secret_detection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range="$BASE_SHA..HEAD"
+          # A new branch or a forced push has no usable "before" commit: scan the tip only.
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || range="HEAD~1..HEAD"
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:${GITLEAKS_VERSION} \
+            git /repo --log-opts="$range" --redact --no-banner --exit-code 1
+
+  # Static analysis of the Java code (replaces GitLab SAST, which also runs Semgrep).
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: >
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:${SEMGREP_VERSION}
+          semgrep scan --config p/java --metrics off --error src/main
+
+  # --- migrate + deploy -----------------------------------------------------
+  # Runs as the schema owner. The FLYWAY_* and VERCEL_* secrets are environment secrets
+  # on the GitHub environments "dev" and "production", so dev and prod get different
+  # values and only jobs on the dev/main branches can read them.
+
+  deploy:
+    needs: [test, image, trivy_repo, secret_detection, sast]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'dev' }}
+    # Serialises migrations and deploys per environment.
+    concurrency:
+      group: deploy-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Migrate
+        env:
+          FLYWAY_URL: ${{ secrets.FLYWAY_URL }}
+          FLYWAY_USER: ${{ secrets.FLYWAY_USER }}
+          FLYWAY_PASSWORD: ${{ secrets.FLYWAY_PASSWORD }}
+          FLYWAY_PLACEHOLDERS_APP_DB_ROLE: ${{ secrets.FLYWAY_PLACEHOLDERS_APP_DB_ROLE }}
+        run: |
+          flyway() {
+            docker run --rm -v "$PWD/src/main/resources/db/migration:/flyway/sql:ro" \
+              -e FLYWAY_URL -e FLYWAY_USER -e FLYWAY_PASSWORD -e FLYWAY_PLACEHOLDERS_APP_DB_ROLE \
+              -e FLYWAY_LOCATIONS=filesystem:/flyway/sql \
+              -e FLYWAY_CLEAN_DISABLED=true -e FLYWAY_VALIDATE_MIGRATION_NAMING=true \
+              flyway/flyway:${FLYWAY_VERSION}-alpine "$@"
+          }
+          flyway info
+          flyway migrate
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: npx --yes vercel@${VERCEL_CLI_VERSION} deploy --prod --yes --token="$VERCEL_TOKEN"

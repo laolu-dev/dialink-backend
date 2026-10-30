@@ -1,22 +1,22 @@
-# Deployment (GitLab CI/CD → Vercel)
+# Deployment (GitHub Actions → Vercel)
 
-The backend runs on Vercel as a container (`Dockerfile.vercel` + `vercel.json`). GitLab CI tests, scans, migrates and deploys it. Vercel never deploys straight from Git (`git.deploymentEnabled: false`), so nothing reaches an environment without passing the pipeline.
+The backend runs on Vercel as a container (`Dockerfile.vercel` + `vercel.json`). GitHub Actions (`.github/workflows/ci.yml`) tests, scans, migrates and deploys it. Vercel never deploys straight from Git (`git.deploymentEnabled: false`), so nothing reaches an environment without passing the pipeline.
 
 ## Pipeline
 
 | Trigger | Jobs |
 | :--- | :--- |
-| Merge request | `test` (full suite against PostgreSQL 18 via Testcontainers), `build_image`, `trivy_image` (OS packages and bundled jars), `trivy_repo` (secrets, Dockerfile misconfiguration), GitLab Secret Detection and SAST |
-| Push to `dev` (merged MR) | all of the above → `migrate_dev` → `deploy_dev` |
-| Push to `main` (merged MR) | all of the above → `migrate_prod` → `deploy_prod` |
+| Pull request | `test` (full suite against PostgreSQL 18 via Testcontainers), `image` (builds the image and scans its OS packages and bundled jars with Trivy), `trivy_repo` (secrets, Dockerfile misconfiguration), `secret_detection` (Gitleaks, on the new commits) and `sast` (Semgrep) |
+| Push to `dev` (merged PR) | all of the above → `deploy` in the `dev` environment (migrate, then deploy) |
+| Push to `main` (merged PR) | all of the above → `deploy` in the `production` environment (migrate, then deploy) |
 
 - Any failing test, any fixable HIGH or CRITICAL vulnerability, or any committed secret stops the pipeline before migrations run.
-- `resource_group` serialises deploys per environment, so two merges never migrate or deploy concurrently.
+- A per-branch `concurrency` group serialises deploys per environment, so two merges never migrate or deploy concurrently.
 - Migrations run before the deploy. A migration must therefore be compatible with the code already running (expand, then contract): add columns or tables first, and remove them in a later release.
 
 ## Why migrations run from CI, not from the app
 
-The deployed container has only the least-privileged app role (`DB_USERNAME`). It cannot delete users or appointments, and it cannot alter or disable the append-only audit triggers. The schema-owner credentials exist only in GitLab's protected CI variables and are used by the `migrate_*` jobs. In the `dev` and `prod` profiles, in-app Flyway is disabled. Hibernate's `ddl-auto=validate` still refuses to start if the schema and code disagree.
+The deployed container has only the least-privileged app role (`DB_USERNAME`). It cannot delete users or appointments, and it cannot alter or disable the append-only audit triggers. The schema-owner credentials exist only as GitHub environment secrets, readable only by the `deploy` job on `dev` and `main`. In the `dev` and `prod` profiles, in-app Flyway is disabled. Hibernate's `ddl-auto=validate` still refuses to start if the schema and code disagree.
 
 ## One-time setup
 
@@ -25,8 +25,8 @@ Each environment has its own Neon project, its own Vercel project and its own se
 | | dev | prod |
 | :--- | :--- | :--- |
 | Neon project | `dialink-dev` (Free plan is fine: synthetic data only) | `dialink-prod` (**Scale plan, HIPAA enabled, BAA accepted**) |
-| Vercel project | `dialink-dev` | `dialink-prod` (**Pro plan, BAA accepted**) |
-| GitLab variable scope | `dev` | `production` |
+| Vercel project | `dialink-backend-dev` (serves `dialink-backend-dev.vercel.app`) | `dialink-backend-prod` (**Pro plan, BAA accepted**) |
+| GitHub environment | `dev` | `production` |
 
 ### 1. Neon (PostgreSQL 18)
 
@@ -43,7 +43,7 @@ Each environment has its own Neon project, its own Vercel project and its own se
 
 ### 2. Vercel
 
-Create the project (`npx vercel@62.1.0 project add dialink-dev`). Keep **Settings → Functions → Function Region** on **Washington, D.C. (`iad1`)**, matching Neon's N. Virginia region. Collect:
+Create the project (`npx vercel@62.1.0 project add dialink-backend-dev`). Keep **Settings → Functions → Function Region** on **Washington, D.C. (`iad1`)**, matching Neon's N. Virginia region. Collect:
 
 - the **Project ID** (Project Settings → General)
 - the **Team ID** (Team Settings → General)
@@ -53,13 +53,15 @@ Testers' mobile builds need to reach the dev API, so do not enable Vercel Deploy
 
 ### 3. Variables: run the setup script
 
-With `npx vercel@62.1.0 login` and `glab auth login` done, run:
+First create the GitHub environment (**Settings → Environments → New environment**, named `dev` or `production`) and set **Deployment branches and tags** to the selected branch only (`dev` or `main`), so no other branch can read its secrets. For `production`, also add yourself as a **required reviewer** once the account is on a paid plan (GitHub Free does not offer reviewers on private repositories).
+
+With `npx vercel@62.1.0 login` and `gh auth login` done, run:
 
 ```bash
 scripts/setup-environment.sh dev
 ```
 
-It asks for the two Neon connection strings, the app-role password, the Vercel project ID and (on the first run) the Vercel token and team ID. Secret input is hidden and passed to the CLIs on stdin, so nothing is echoed, saved to shell history or written to disk. `DRY_RUN=1` shows what it would set without changing anything.
+It asks for the two Neon connection strings, the app-role password, the Vercel project ID, the Vercel token and the team ID, then checks that all seven CI secrets the workflow reads are set in the GitHub environment. With `GITHUB_ONLY=1` it skips the pooled string and the app-role password, which only Vercel needs. Secret input is hidden and passed to the CLIs on stdin, so nothing is echoed, saved to shell history or written to disk. `DRY_RUN=1` shows what it would set without changing anything. `GITHUB_ONLY=1` writes only the GitHub secrets and leaves Vercel untouched; use it for an environment that already runs, because a normal dev run generates new `JWT_SECRET` and `PHI_ENCRYPTION_KEY` values and the old encrypted dev data would become unreadable.
 
 **Vercel project (runtime, app role only):**
 
@@ -74,21 +76,21 @@ It asks for the two Neon connection strings, the app-role password, the Vercel p
 | `CORS_ALLOWED_ORIGINS` | optional; comma-separated `https://` origins of the web apps if they call the API cross-origin (`npx vercel@62.1.0 env add CORS_ALLOWED_ORIGINS production`). A wildcard stops startup |
 | `WEB_BASE_URL` | optional; the web app's address once it exists, for invite links (add with `npx vercel@62.1.0 env add WEB_BASE_URL production`) |
 
-**GitLab CI/CD variables (migrations, all Protected):**
+**GitHub environment secrets (migrations and deploy, in both `dev` and `production`):**
 
-| Key | Scope | Value | Masked |
-| :--- | :--- | :--- | :--- |
-| `VERCEL_TOKEN` | All | Vercel token | yes |
-| `VERCEL_ORG_ID` | All | Vercel team ID | yes |
-| `VERCEL_PROJECT_ID` | `dev` / `production` | that environment's Vercel project ID | yes |
-| `FLYWAY_URL` | `dev` / `production` | direct host, `jdbc:postgresql://<host>/neondb?sslmode=require` | no* |
-| `FLYWAY_USER` | `dev` / `production` | `neondb_owner` | no |
-| `FLYWAY_PASSWORD` | `dev` / `production` | owner password | yes |
-| `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` | `dev` / `production` | `dialink_app` | no |
+| Name | Value |
+| :--- | :--- |
+| `VERCEL_TOKEN` | Vercel token |
+| `VERCEL_ORG_ID` | Vercel team ID |
+| `VERCEL_PROJECT_ID` | that environment's Vercel project ID |
+| `FLYWAY_URL` | direct host, `jdbc:postgresql://<host>/neondb?sslmode=require` |
+| `FLYWAY_USER` | `neondb_owner` |
+| `FLYWAY_PASSWORD` | owner password |
+| `FLYWAY_PLACEHOLDERS_APP_DB_ROLE` | `dialink_app` |
 
-\*GitLab cannot mask values containing `?`; the URL is not a secret, and Protected keeps it out of feature-branch pipelines.
+The Vercel token sits in each environment rather than in repository secrets, so a workflow change on a feature branch cannot read it.
 
-The owner credentials go to GitLab only; the app role goes to Vercel only. Never paste secrets into chat, issues or commits.
+The owner credentials go to GitHub only; the app role goes to Vercel only. Never paste secrets into chat, issues or commits.
 
 ### 4. First admin account
 
@@ -105,8 +107,8 @@ It asks for the environment's pooled connection string (only its host and databa
 Prod requires paid plans (HIPAA-covered Neon, Vercel Pro) that are not in place yet. Until they are:
 
 - **No real patient data anywhere.** Dev holds synthetic test accounts only, and testers must not enter real health information.
-- **Do not merge `dev` into `main`.** Without the `production` variables, `migrate_prod` and `deploy_prod` fail, so nothing half-configured can go live by accident.
-- The empty `dialink-prod` Vercel project can stay as it is; do not add variables to it yet.
+- **Do not merge `dev` into `main`.** Without the `production` secrets, the `deploy` job fails on `main`, so nothing half-configured can go live by accident.
+- The empty `dialink-backend-prod` Vercel project can stay as it is; do not add variables to it yet.
 
 When funding is in place, in this order:
 
@@ -114,10 +116,10 @@ When funding is in place, in this order:
 2. **Neon:** create `dialink-prod` exactly as in step 1 above (Postgres 18, N. Virginia, app role created with SQL). Set point-in-time recovery to the longest window the plan allows (at least 7 days); the overall retention period is a legal decision (`OPEN_QUESTIONS.md` #5).
 3. **Vercel:** move the team to **Pro** and accept the BAA.
 4. **Secrets:** generate the prod `JWT_SECRET` (`openssl rand -base64 64`) and `PHI_ENCRYPTION_KEY` (`openssl rand -base64 32`) **into your password manager first**, with a backup. Losing the PHI key makes encrypted patient data unrecoverable.
-5. **Accounts:** enable two-factor authentication on Neon, Vercel, GitLab and the password manager. Keep prod access to the smallest possible group.
+5. **Accounts:** enable two-factor authentication on Neon, Vercel, GitHub and the password manager. Keep prod access to the smallest possible group.
 6. **Variables:** `scripts/setup-environment.sh production`, then `scripts/bootstrap-admin.sh` with the prod values.
-7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to `dialink-prod`, and the open legal questions answered.
-8. **Release:** open a merge request from `dev` into `main`.
+7. **Readiness:** Phases 4 to 7 merged (authorization, PHI encryption, appointments with audit, rate limiting and hardening), a custom prod domain attached to the `dialink-backend-prod` Vercel project, and the open legal questions answered.
+8. **Release:** open a pull request from `dev` into `main`.
 
 ## Runtime notes
 

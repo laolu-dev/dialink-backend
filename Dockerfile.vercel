@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Single image definition used by both GitLab CI (built and scanned) and Vercel (deployed).
+# Single image definition used by both GitHub Actions (built and scanned) and Vercel (deployed).
 
 FROM eclipse-temurin:21-jdk-noble AS build
 WORKDIR /workspace
