@@ -22,9 +22,12 @@ public abstract class IntegrationTestBase {
     public static final String APP_ROLE = "dialink_app";
     public static final String APP_ROLE_PASSWORD = "dialink_app_test_only";
 
+    // Spring caches one context (and one 10-connection pool) per distinct test configuration,
+    // which can exceed PostgreSQL's default of 100 connections over a full run.
     @ServiceConnection
     protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine")
-            .withInitScript("db/test-roles.sql");
+            .withInitScript("db/test-roles.sql")
+            .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300");
 
     private static final String JWT_SECRET = randomBase64(64);
     private static final String PHI_KEY = randomBase64(32);

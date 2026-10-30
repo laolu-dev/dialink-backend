@@ -4,7 +4,7 @@
 Providers and admins must use an authenticator app from their first sign-in.
 Until the web app exists, run this once from a terminal to do it:
 
-    /usr/bin/python3 scripts/mfa-setup.py                       # dialink-dev.vercel.app
+    /usr/bin/python3 scripts/mfa-setup.py                       # dialink-backend-dev.vercel.app
     /usr/bin/python3 scripts/mfa-setup.py --base-url http://localhost:8080
 
 It asks for your email and password, shows a setup key to add to your
@@ -28,8 +28,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_BASE = "https://dialink-dev.vercel.app"
-ALLOWED_HOSTS = {"dialink-dev.vercel.app", "localhost", "127.0.0.1"}
+DEFAULT_BASE = "https://dialink-backend-dev.vercel.app"
+ALLOWED_HOSTS = {"dialink-backend-dev.vercel.app", "localhost", "127.0.0.1"}
 
 
 def call(base, path, body):

@@ -13,7 +13,7 @@ server:
 
 spring:
   flyway:
-    # Migrations run from CI as the schema owner before each deploy (.gitlab-ci.yml).
+    # Migrations run from CI as the schema owner before each deploy (.github/workflows/ci.yml).
     # The deployed app only holds the least-privileged app-role credentials.
     enabled: false
 

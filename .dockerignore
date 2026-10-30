@@ -3,7 +3,7 @@ target/
 .idea/
 .vscode/
 .git/
-.gitlab-ci.yml
+.github/
 docs/
 HELP.md
 *.iml
