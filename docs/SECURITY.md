@@ -14,7 +14,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Who sees whom: appointments, provider–patient relationships | `appointments`, `appointment_audit_log` | Service-layer ownership checks, PostgreSQL row-level security, 404 for other people's records |
 | Credentials: passwords, MFA secrets, recovery codes | `users`, `mfa_*` | Argon2id passwords; MFA secrets encrypted like PHI; recovery codes, refresh tokens, invite and MFA challenge tokens stored only as SHA-256 |
 | Sessions | access and refresh tokens | 15-minute JWTs checked against the account on every request; rotating 14-day refresh tokens with reuse detection |
-| Keys | `JWT_SECRET`, `PHI_ENCRYPTION_KEY`, database passwords | Environment variables in Vercel and GitLab (masked, protected); never in the repo, logs or chat |
+| Keys | `JWT_SECRET`, `PHI_ENCRYPTION_KEY`, database passwords | Environment variables in Vercel and GitHub environment secrets (limited to the deploy branch); never in the repo, logs or chat |
 | The audit trail | `appointment_audit_log` | Append-only: the app role can only insert and read, and a trigger blocks changes for everyone |
 
 ### Who might attack, and how we respond
@@ -51,7 +51,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 
 ## Key rotation
 
-Rotate on a schedule (suggested yearly) and immediately if a key may have leaked. Use `scripts/setup-environment.sh` or the Vercel and GitLab settings; never paste a key into chat, an issue or a commit. Generate values on a trusted machine.
+Rotate on a schedule (suggested yearly) and immediately if a key may have leaked. Use `scripts/setup-environment.sh` or the Vercel and GitHub settings; never paste a key into chat, an issue or a commit. Generate values on a trusted machine.
 
 ### `JWT_SECRET` (signs access tokens)
 
@@ -78,11 +78,11 @@ If the current key may have leaked before this exists: treat it as an incident, 
 ### Database passwords
 
 - **App role (`dialink_app`):** set a new password in the Neon console (or as the owner: `ALTER ROLE dialink_app PASSWORD '…'` in the Neon SQL editor), update `DB_PASSWORD` in Vercel (`scripts/setup-environment.sh` or the dashboard), redeploy. Requests fail until the deploy finishes; do it at a quiet time.
-- **Owner (`neondb_owner`):** reset in the Neon console and update the masked `FLYWAY_PASSWORD` CI/CD variable for that environment. The app is unaffected.
+- **Owner (`neondb_owner`):** reset in the Neon console and update the `FLYWAY_PASSWORD` secret in that GitHub environment. The app is unaffected.
 
-### Vercel and GitLab tokens
+### Vercel and GitHub tokens
 
-Revoke and recreate `VERCEL_TOKEN` in Vercel, update the masked CI/CD variable. Personal access tokens of team members are revoked in their own settings.
+Revoke and recreate `VERCEL_TOKEN` in Vercel, then update the `VERCEL_TOKEN` secret in each GitHub environment. Personal access tokens of team members are revoked in their own settings.
 
 ## Incident response
 
@@ -122,6 +122,6 @@ Use this when patient data, credentials or keys may be exposed, or the service i
 | Actuator: only health and info public; metrics protected | Done | Metrics admin-only; nothing else exposed (`HardeningTest`) |
 | Structured logs with request id and user id, no PHI or secrets | Done | ECS JSON logs with `requestId`, `userId`, `traceId`; masked `toString` on PHI and secret DTOs |
 | OpenTelemetry tracing, sampling from the environment | Done | `TRACING_SAMPLING_PROBABILITY`; export off until a service is chosen (#31) |
-| CI: build, tests, dependency scanning, image scanning on every merge request | Done | GitLab: tests, Trivy repo and image scans (dependencies via the image), Semgrep, secret detection (#10) |
+| CI: build, tests, dependency scanning, image scanning on every pull request | Done | GitHub Actions: tests, Trivy repo and image scans (dependencies via the image), Semgrep, secret detection (#10) |
 | Minimal base image, non-root user, read-only filesystem where possible | Done | Distroless Java 21, uid 65532, no shell; the app writes nothing to disk beyond the JVM's temp files; Vercel manages the filesystem |
 | `docs/SECURITY.md`: threat model, key rotation, incident contacts | Done | This file; contacts to be filled in |
