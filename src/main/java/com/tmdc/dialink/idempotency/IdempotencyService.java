@@ -12,6 +12,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -61,10 +62,11 @@ public class IdempotencyService {
     /**
      * Locks (user, key) for the rest of the transaction and returns the stored outcome of an
      * earlier identical request, if any. Throws 400 for a malformed key and 422 if the key was
-     * used for a different request.
+     * used for a different request. A record hashed under a key that has since been rotated
+     * still matches, so a retry that spans a rotation replays instead of failing.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public Optional<Stored> claim(UUID userId, String key, String requestHash) {
+    public Optional<Stored> claim(UUID userId, String key, String canonicalRequest) {
         if (!VALID_KEY.matcher(key).matches()) {
             throw ProblemException.badRequest("invalid-idempotency-key", "Invalid Idempotency-Key",
                     "Idempotency-Key must be 1 to 128 printable ASCII characters without spaces.");
@@ -75,7 +77,7 @@ public class IdempotencyService {
         Instant now = clock.instant();
         records.deleteExpired(userId, now.minus(TTL));
         return records.findById(new IdempotencyRecord.Key(userId, key)).map(record -> {
-            if (!record.getRequestHash().equals(requestHash)) {
+            if (!matchesAnyKey(record.getRequestHash(), canonicalRequest)) {
                 throw ProblemException.unprocessable("idempotency-key-reused", "Idempotency-Key reused",
                         "This Idempotency-Key was already used for a different request.");
             }
@@ -85,7 +87,8 @@ public class IdempotencyService {
 
     /** Stores the outcome of a request that {@link #claim} let through. {@code body} must be JSON without PHI. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void complete(UUID userId, String key, String requestHash, int status, String body) {
+    public void complete(UUID userId, String key, String canonicalRequest, int status, String body) {
+        String requestHash = requestHash(keys.currentVersion(), canonicalRequest);
         records.save(IdempotencyRecord.of(userId, key, requestHash, status, body, clock.instant()));
     }
 
@@ -95,21 +98,32 @@ public class IdempotencyService {
         return records.deleteAllExpired(clock.instant().minus(TTL));
     }
 
-    /** Keyed fingerprint of a canonical request, as 64 hex characters. */
-    public String requestHash(String canonicalRequest) {
+    boolean matchesAnyKey(String storedHash, String canonicalRequest) {
+        byte[] stored = storedHash.getBytes(StandardCharsets.US_ASCII);
+        for (int version : keys.versions()) {
+            byte[] candidate = requestHash(version, canonicalRequest).getBytes(StandardCharsets.US_ASCII);
+            if (MessageDigest.isEqual(stored, candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Keyed fingerprint of a canonical request under one PHI key version, as 64 hex characters. */
+    String requestHash(int version, String canonicalRequest) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(hashKey(), "HmacSHA256"));
+            mac.init(new SecretKeySpec(hashKey(version), "HmacSHA256"));
             return HexFormat.of().formatHex(mac.doFinal(canonicalRequest.getBytes(StandardCharsets.UTF_8)));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Request hashing failed", e);
         }
     }
 
-    /** A key used only for request hashes, derived from the current PHI key (never the PHI key itself). */
-    private byte[] hashKey() throws GeneralSecurityException {
+    /** A key used only for request hashes, derived from a PHI key (never the PHI key itself). */
+    private byte[] hashKey(int version) throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(keys.key(keys.currentVersion()).getEncoded(), "HmacSHA256"));
+        mac.init(new SecretKeySpec(keys.key(version).getEncoded(), "HmacSHA256"));
         return mac.doFinal(HASH_KEY_LABEL);
     }
 }

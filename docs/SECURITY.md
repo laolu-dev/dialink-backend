@@ -44,7 +44,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 
 ### Known gaps (see OPEN_QUESTIONS)
 
-- Keys come from environment variables, not a key management service; PHI key rotation is not automated (#4).
+- Keys come from environment variables, not a key management service (#4). PHI key rotation is built, but a person starts it (see *Key rotation*).
 - Retention periods and the erasure process await legal advice for Nigeria (#5).
 - No BAAs yet, so production must not hold real patient data (#6, #8).
 - Patients sign in with a password only; MFA is required only for providers and admins (#16).
@@ -67,13 +67,31 @@ To also end every refresh token (for example after a breach), additionally run, 
 
 ### `PHI_ENCRYPTION_KEY` (encrypts PHI and MFA secrets)
 
-**Do not simply replace this key: existing ciphertext would become unreadable.** Every stored value starts with a key version byte (currently 1) so a second key can be added, but rotation is not built yet (OPEN_QUESTIONS #4). The procedure, once built:
+**Do not simply replace this key: existing ciphertext would become unreadable.** Every stored value starts with the version of the key that wrote it. During a rotation the app reads with the old and new keys and writes only with the new one, and a background job moves every value to the new key (OPEN_QUESTIONS #4). Three environment variables control it:
 
-1. Add the new key as version 2 alongside version 1 (`KeyProvider`); new writes use version 2, reads accept both.
-2. Run a background job that re-encrypts every row from version 1 to 2.
-3. When no version-1 values remain, remove version 1.
+| Variable | Meaning |
+| :--- | :--- |
+| `PHI_ENCRYPTION_KEY` | The current key: every new value is written with it. |
+| `PHI_ENCRYPTION_KEY_VERSION` | Its version number, 1 to 255 (default 1). Each number is used once, ever. |
+| `PHI_PREVIOUS_KEYS` | Retired keys, read only: `version:key`, comma-separated, for example `1:<old key>`. Empty between rotations. |
 
-If the current key may have leaked before this exists: treat it as an incident, and prioritise building the rotation above. **Losing this key makes all PHI unrecoverable;** keep the production key in the password manager with a second, offline copy.
+Steps, in the environment's Vercel project:
+
+1. Generate the new key on a trusted machine (`openssl rand -base64 32`) and save it in the password manager next to the current one.
+2. Set all three variables before redeploying. With the current key at version 1:
+   - `PHI_PREVIOUS_KEYS` = `1:` followed by the current value of `PHI_ENCRYPTION_KEY`
+   - `PHI_ENCRYPTION_KEY` = the new key
+   - `PHI_ENCRYPTION_KEY_VERSION` = `2`
+3. Redeploy: re-run the `deploy` job. From now on, new writes use version 2 and both versions can be read.
+4. Wait for the job. It runs one minute after the app starts, then every 10 minutes while the app is running. Vercel stops an idle app, so open `/actuator/health` now and then until the job is done. Each run writes a line to the Vercel runtime logs:
+   `PHI re-encryption: 120 values moved to key version 2, 0 left on retired keys, 0 failed`
+5. When a run reports **0 left and 0 failed**, delete `PHI_PREVIOUS_KEYS` and redeploy. Keep the old key in the password manager until every database backup taken before the rotation has expired, because those backups still hold values written with it.
+
+If a run reports failures, the log names the table, column and row id of each value it could not read. **Do not remove the old key** until those are explained. The values are skipped, and the old key is still needed to read them.
+
+If the current key may have leaked: treat it as an incident and rotate at once. Backups taken earlier can still be read with the leaked key.
+
+**Losing this key makes all PHI unrecoverable.** Keep the production key in the password manager with a second, offline copy.
 
 ### Database passwords
 

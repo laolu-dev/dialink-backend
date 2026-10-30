@@ -35,9 +35,18 @@ class SecurityPropertiesTest {
     }
 
     @Test
+    void keyVersionMustBeOneTo255() {
+        runner.withPropertyValues(
+                        "dialink.security.jwt-secret=x",
+                        "dialink.security.phi-encryption-key=y",
+                        "dialink.security.phi-encryption-key-version=256")
+                .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    @Test
     void toStringNeverRevealsSecrets() {
-        assertThat(new SecurityProperties("jwt-value", "phi-value").toString())
-                .doesNotContain("jwt-value", "phi-value");
+        assertThat(new SecurityProperties("jwt-value", "phi-value", 2, "1:old-phi-value").toString())
+                .doesNotContain("jwt-value", "phi-value", "old-phi-value");
     }
 
     @Configuration

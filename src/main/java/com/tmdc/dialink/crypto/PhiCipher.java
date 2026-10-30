@@ -7,6 +7,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.Arrays;
 
 /**
  * AES-256-GCM for PHI columns (spec 5.3). Stored layout:
@@ -44,11 +45,26 @@ public class PhiCipher {
         }
     }
 
-    public byte[] decrypt(byte[] stored) {
+    /** The key version a stored value was written with. */
+    public static int versionOf(byte[] stored) {
         if (stored.length < MIN_LENGTH) {
             throw new IllegalStateException("PHI value is too short to be a ciphertext");
         }
-        int version = Byte.toUnsignedInt(stored[0]);
+        return Byte.toUnsignedInt(stored[0]);
+    }
+
+    /** Decrypts with the value's own key and encrypts again with the current key (key rotation). */
+    public byte[] reencrypt(byte[] stored) {
+        byte[] plaintext = decrypt(stored);
+        try {
+            return encrypt(plaintext);
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
+        }
+    }
+
+    public byte[] decrypt(byte[] stored) {
+        int version = versionOf(stored);
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.DECRYPT_MODE, keys.key(version), new GCMParameterSpec(TAG_BITS, stored, 1, NONCE_BYTES));

@@ -110,6 +110,9 @@ dialink:
   security:
     jwt-secret: ${JWT_SECRET:}
     phi-encryption-key: ${PHI_ENCRYPTION_KEY:}
+    # Key rotation only (docs/SECURITY.md): the current key's version and the retired keys.
+    phi-encryption-key-version: ${PHI_ENCRYPTION_KEY_VERSION:1}
+    phi-previous-keys: ${PHI_PREVIOUS_KEYS:}
 
   # One-off creation of the first admin (see AdminBootstrap); unset in every deployed environment.
   bootstrap:
