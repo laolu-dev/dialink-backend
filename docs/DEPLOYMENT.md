@@ -25,7 +25,7 @@ Each environment has its own Neon project, its own Vercel project and its own se
 | | dev | prod |
 | :--- | :--- | :--- |
 | Neon project | `dialink-dev` (Free plan is fine: synthetic data only) | `dialink-prod` (**Scale plan, HIPAA enabled, BAA accepted**) |
-| Vercel project | `dialink-backend-dev` (serves `dialink-dev.vercel.app`) | `dialink-backend-prod` (**Pro plan, BAA accepted**) |
+| Vercel project | `dialink-backend-dev` (serves `dialink-backend-dev.vercel.app`) | `dialink-backend-prod` (**Pro plan, BAA accepted**) |
 | GitHub environment | `dev` | `production` |
 
 ### 1. Neon (PostgreSQL 18)
