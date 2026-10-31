@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,9 +21,24 @@ public interface ProviderProfileRepository extends JpaRepository<ProviderProfile
     @Query("select p from ProviderProfile p where p.id = :id and " + BOOKABLE)
     Optional<ProviderProfile> findBookable(@Param("id") UUID id);
 
-    @Query(value = "select p from ProviderProfile p where " + BOOKABLE,
-            countQuery = "select count(p) from ProviderProfile p where " + BOOKABLE)
-    Page<ProviderProfile> findAllBookable(Pageable pageable);
+    /**
+     * Bookable providers matching optional, case-insensitive substring filters. Callers pass
+     * lower-case LIKE patterns with % _ and \\ escaped (ProviderService), or null for no filter.
+     */
+    @Query(value = "select p from ProviderProfile p, com.tmdc.dialink.user.User u where u.id = p.userId"
+            + " and u.deletedAt is null and u.status = com.tmdc.dialink.user.UserStatus.ACTIVE"
+            + " and (:specialty is null or lower(p.specialty) like :specialty escape '\\')"
+            + " and (:name is null or lower(concat(u.firstName, ' ', u.lastName)) like :name escape '\\')",
+            countQuery = "select count(p) from ProviderProfile p, com.tmdc.dialink.user.User u where u.id = p.userId"
+            + " and u.deletedAt is null and u.status = com.tmdc.dialink.user.UserStatus.ACTIVE"
+            + " and (:specialty is null or lower(p.specialty) like :specialty escape '\\')"
+            + " and (:name is null or lower(concat(u.firstName, ' ', u.lastName)) like :name escape '\\')")
+    Page<ProviderProfile> searchBookable(@Param("specialty") String specialty, @Param("name") String name,
+                                         Pageable pageable);
+
+    /** Distinct specialties of bookable providers, for a filter list. */
+    @Query("select distinct p.specialty from ProviderProfile p where " + BOOKABLE + " order by p.specialty")
+    List<String> bookableSpecialties();
 
     /** Serialises schedule changes and bookings for one provider, so overlap checks cannot race or deadlock. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

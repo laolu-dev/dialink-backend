@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -43,13 +45,32 @@ public class ProviderService {
         this.clock = clock;
     }
 
+    /**
+     * Bookable providers, optionally filtered: {@code specialty} and {@code name} (first and
+     * last name) each match anywhere, ignoring case. Blank filters are ignored.
+     */
     @Transactional(readOnly = true)
-    public PageResponse<ProviderResponse> list(CurrentUser caller, int page, int size) {
+    public PageResponse<ProviderResponse> list(CurrentUser caller, String specialty, String name, int page, int size) {
         PageRequest request = PageRequest.of(page, Math.min(size, PageResponse.MAX_SIZE), Sort.by("createdAt", "id"));
-        Page<ProviderProfile> result = profiles.findAllBookable(request);
+        Page<ProviderProfile> result = profiles.searchBookable(contains(specialty), contains(name), request);
         Map<UUID, User> owners = users.findAllById(result.map(ProviderProfile::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity()));
         return PageResponse.of(result, p -> ProviderResponse.of(p, owners.get(p.getUserId()), privileged(caller, p)));
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> specialties() {
+        return profiles.bookableSpecialties();
+    }
+
+    /** A lower-case LIKE pattern matching the text anywhere, with LIKE's own characters escaped; null for no filter. */
+    private static String contains(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String escaped = text.strip().toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     /** Admins also see profiles whose account is suspended or deleted; everyone else only bookable ones. */

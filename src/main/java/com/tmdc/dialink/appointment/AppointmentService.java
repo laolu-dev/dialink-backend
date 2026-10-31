@@ -1,6 +1,7 @@
 package com.tmdc.dialink.appointment;
 
 import com.tmdc.dialink.appointment.AppointmentDtos.AppointmentResponse;
+import com.tmdc.dialink.appointment.AppointmentDtos.AuditEntry;
 import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
 import com.tmdc.dialink.appointment.AppointmentDtos.Booked;
 import com.tmdc.dialink.appointment.AppointmentDtos.PatientSummary;
@@ -231,6 +232,19 @@ public class AppointmentService {
                 .filter(a -> isParticipant(caller, a))
                 .orElseThrow(ResourceNotFoundException::new);
         return response(appointment);
+    }
+
+    /** Every status change of one appointment, oldest first, including deleted appointments. Admins only. */
+    @Transactional(readOnly = true)
+    public List<AuditEntry> auditTrail(CurrentUser caller, UUID id) {
+        if (!caller.isAdmin()) {
+            throw new AccessDeniedException("Admin role required");
+        }
+        appointments.findById(id).orElseThrow(ResourceNotFoundException::new);
+        return audits.findAllByAppointmentIdOrderByChangedAtAscIdAsc(id).stream()
+                .map(a -> new AuditEntry(a.getOldStatus(), a.getNewStatus(), a.getChangedBy(), a.getChangedAt(),
+                        a.getRequestId(), a.getIpAddress() == null ? null : a.getIpAddress().getHostAddress()))
+                .toList();
     }
 
     /** Every appointment; admins only (enforced in the controller). */

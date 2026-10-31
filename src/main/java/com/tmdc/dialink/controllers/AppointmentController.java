@@ -1,6 +1,7 @@
 package com.tmdc.dialink.controllers;
 
 import com.tmdc.dialink.appointment.AppointmentDtos.AppointmentResponse;
+import com.tmdc.dialink.appointment.AppointmentDtos.AuditEntry;
 import com.tmdc.dialink.appointment.AppointmentDtos.BookAppointmentRequest;
 import com.tmdc.dialink.appointment.AppointmentDtos.Booked;
 import com.tmdc.dialink.appointment.AppointmentDtos.RescheduleRequest;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -107,6 +109,16 @@ public class AppointmentController {
     @ApiResponse(responseCode = "404", description = "No such appointment, or not the caller's", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public AppointmentResponse get(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return appointments.get(CurrentUser.from(jwt), id);
+    }
+
+    @GetMapping("/{id}/audit")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "An appointment's audit trail (admin only)", description = "Every status change, oldest first: old and new status, who, when, request id and client IP. Includes deleted appointments.")
+    @ApiResponse(responseCode = "200", description = "The audit trail")
+    @ApiResponse(responseCode = "403", description = "Not an admin", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such appointment", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public List<AuditEntry> audit(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return appointments.auditTrail(CurrentUser.from(jwt), id);
     }
 
     @PatchMapping("/{id}/confirm")
