@@ -8,10 +8,15 @@
 
 name: CI
 
+# Documentation never runs CI (see the changes job). A push to dev or main that changes
+# only documentation starts no run, so it does not redeploy either.
 on:
   pull_request:
   push:
     branches: [dev, main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 permissions:
   contents: read
@@ -31,13 +36,19 @@ env:
   VERCEL_CLI_VERSION: "62.1.0"
 
 jobs:
-  # Pull requests that change only documentation or helper scripts skip the costly jobs
-  # (tests, image build and image scan). The cheap scans still run. Pushes to dev and main
-  # always run everything, because they deploy.
+  # What a pull request changes decides what runs (project rule: documentation never
+  # runs CI; code and configuration always do):
+  #   only documentation (*.md, docs/)       -> nothing; every other job is skipped
+  #   helper scripts, repo config, no app    -> the scans only
+  #   the app or its build/deploy config     -> everything
+  # The workflow itself must still start on every pull request, because branch protection
+  # requires these checks and a skipped job counts as passed but a missing one never does.
+  # Pushes to dev and main always run everything, because they deploy.
   changes:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      scan: ${{ steps.diff.outputs.scan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,13 +59,20 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "scan=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BASE_SHA...HEAD" \
+          files=$(git diff --name-only "$BASE_SHA...HEAD")
+          if echo "$files" \
               | grep -qE '^(src/|pom\.xml$|mvnw$|\.mvn/|Dockerfile\.vercel$|\.dockerignore$|\.vercelignore$|vercel\.json$|\.github/)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$files" | grep -qvE '(\.md$|^docs/)'; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "scan=false" >> "$GITHUB_OUTPUT"
           fi
 
   # --- test -----------------------------------------------------------------
@@ -99,6 +117,8 @@ jobs:
           --no-progress --skip-version-check
 
   trivy_repo:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,6 +133,8 @@ jobs:
 
   # Secrets in the commits this run adds (replaces GitLab Secret Detection).
   secret_detection:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,6 +151,8 @@ jobs:
 
   # Static analysis of the Java code (replaces GitLab SAST, which also runs Semgrep).
   sast:
+    needs: changes
+    if: needs.changes.outputs.scan == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
