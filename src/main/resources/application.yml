@@ -44,6 +44,21 @@ spring:
     problemdetails:
       enabled: true
 
+  # SMTP for EMAIL_PROVIDER=smtp (Amazon SES: email-smtp.<region>.amazonaws.com, port 587,
+  # SMTP credentials of an IAM user that may only send). STARTTLS is required, never optional.
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+
 server:
   # Vercel (and most container hosts) inject PORT; SERVER_PORT still overrides.
   port: ${PORT:8080}
@@ -65,6 +80,10 @@ management:
     web:
       exposure:
         include: health,info,metrics
+  # An SMTP outage must not mark the app unhealthy: queued email is retried (EmailOutbox).
+  health:
+    mail:
+      enabled: false
   endpoint:
     health:
       show-details: never
@@ -127,10 +146,14 @@ dialink:
 
   # Public auth endpoint limits per window (RateLimitProperties); defaults are in code.
 
-  # The admin/provider web app. Invite links point at <base-url>/accept-invite.
+  # The admin/provider web app. Invite links point at <base-url>/accept-invite. Patients'
+  # verification and reset links point at the mobile app's link domain, or the web app if unset.
   web:
     base-url: ${WEB_BASE_URL:}
+    patient-base-url: ${PATIENT_LINK_BASE_URL:}
 
-  # How invite emails are sent: "none" returns the link to the admin instead (until SES).
+  # How email is sent (EmailProperties): none, log (local/dev only) or smtp. With "none",
+  # invite links are returned to the admin instead.
   email:
     provider: ${EMAIL_PROVIDER:none}
+    from: ${EMAIL_FROM:}

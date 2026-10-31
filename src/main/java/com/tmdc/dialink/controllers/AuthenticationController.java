@@ -13,6 +13,7 @@ import com.tmdc.dialink.auth.AuthDtos.RefreshRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
+import com.tmdc.dialink.auth.AuthDtos.VerifyEmailRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
 import com.tmdc.dialink.auth.AuthService.LoginOutcome;
@@ -21,6 +22,7 @@ import com.tmdc.dialink.security.CurrentUser;
 import com.tmdc.dialink.auth.RefreshCookie;
 import com.tmdc.dialink.ratelimit.RateLimiter;
 import com.tmdc.dialink.ratelimit.RateLimiter.Limit;
+import com.tmdc.dialink.user.EmailVerificationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -58,15 +60,18 @@ public class AuthenticationController {
     private final AuthService authService;
     private final RateLimiter rateLimiter;
     private final MfaService mfaService;
+    private final EmailVerificationService verification;
 
-    public AuthenticationController(AuthService authService, RateLimiter rateLimiter, MfaService mfaService) {
+    public AuthenticationController(AuthService authService, RateLimiter rateLimiter, MfaService mfaService,
+                                    EmailVerificationService verification) {
         this.authService = authService;
         this.rateLimiter = rateLimiter;
         this.mfaService = mfaService;
+        this.verification = verification;
     }
 
     @PostMapping("/signup")
-    @Operation(summary = "Register a patient account", description = "Public. Always creates a PATIENT; provider and admin accounts are created by an admin.")
+    @Operation(summary = "Register a patient account", description = "Public. Always creates a PATIENT; provider and admin accounts are created by an admin. Emails a link to confirm the address (POST /auth/verify-email); the patient can sign in and browse at once, and book once it is confirmed.")
     @ApiResponse(responseCode = "201", description = "Account created")
     @ApiResponse(responseCode = "400", description = "Validation failed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     @ApiResponse(responseCode = "409", description = "Email already registered", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
@@ -75,6 +80,32 @@ public class AuthenticationController {
         rateLimiter.check(Limit.SIGNUP_IP, servletRequest.getRemoteAddr());
         UserResponse user = authService.signup(request);
         return ResponseEntity.created(URI.create("/api/v1/users/" + user.id())).body(user);
+    }
+
+    @PostMapping("/verify-email")
+    @Operation(summary = "Confirm an email address", description = "Public; the token from the link emailed at signup is the credential. Single use, valid 48 hours. Patients can book once their address is confirmed.")
+    @ApiResponse(responseCode = "204", description = "Address confirmed")
+    @ApiResponse(responseCode = "400", description = "Invalid, expired or already used link", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> verifyEmail(@Valid @RequestBody VerifyEmailRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.VERIFY_EMAIL_IP, servletRequest.getRemoteAddr());
+        verification.verify(request.token());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/verify-email/resend")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Email a new confirmation link", description = "For the signed-in user whose address is not confirmed yet. Earlier links stop working.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "204", description = "A new link was queued")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The address is already confirmed", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> resendVerification(@AuthenticationPrincipal Jwt jwt) {
+        CurrentUser caller = CurrentUser.from(jwt);
+        rateLimiter.check(Limit.EMAIL_LINK_ACCOUNT, caller.id().toString());
+        verification.resend(caller);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/accept-invite")

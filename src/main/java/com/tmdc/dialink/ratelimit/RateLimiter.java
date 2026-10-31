@@ -27,7 +27,9 @@ public class RateLimiter {
 
     /** A limited action and what it is counted per. */
     public enum Limit {
-        LOGIN_ACCOUNT, LOGIN_IP, SIGNUP_IP, REFRESH_IP, ACCEPT_INVITE_IP, MFA_IP
+        LOGIN_ACCOUNT, LOGIN_IP, SIGNUP_IP, REFRESH_IP, ACCEPT_INVITE_IP, MFA_IP, VERIFY_EMAIL_IP,
+        /** Emails a person can trigger to their own address (new verification links). */
+        EMAIL_LINK_ACCOUNT
     }
 
     private static final String COUNT = """
@@ -78,6 +80,8 @@ public class RateLimiter {
             case REFRESH_IP -> properties.refreshPerIp();
             case ACCEPT_INVITE_IP -> properties.acceptInvitePerIp();
             case MFA_IP -> properties.mfaPerIp();
+            case VERIFY_EMAIL_IP -> properties.verifyEmailPerIp();
+            case EMAIL_LINK_ACCOUNT -> properties.emailLinkPerAccount();
         };
     }
 

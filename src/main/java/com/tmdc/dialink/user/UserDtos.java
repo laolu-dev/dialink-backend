@@ -25,11 +25,15 @@ public final class UserDtos {
 
     /** What a caller may see about a user account. Never includes the password hash. */
     public record UserDetails(UUID id, String email, String firstName, String lastName, String phone,
-                              Role role, UserStatus status, boolean mfaEnabled, Instant createdAt) {
+                              Role role, UserStatus status, boolean mfaEnabled,
+                              @Schema(description = "Whether the address is confirmed. Patients must confirm it before booking")
+                              boolean emailVerified,
+                              Instant createdAt) {
 
         static UserDetails of(User user) {
             return new UserDetails(user.getId(), user.getEmail(), user.getFirstName(), user.getLastName(),
-                    user.getPhone(), user.getRole(), user.getStatus(), user.isMfaEnabled(), user.getCreatedAt());
+                    user.getPhone(), user.getRole(), user.getStatus(), user.isMfaEnabled(), user.isEmailVerified(),
+                    user.getCreatedAt());
         }
 
         @Override

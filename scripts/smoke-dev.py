@@ -267,9 +267,22 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
         "email": email("dr"), "password": PASSWORD}).get("mfaToken"), "recoveryCode": recovery[0]})
     c.status("the same recovery code again", r, 401, "invalid-mfa-code")
 
+    r = api.call("POST", "/auth/signup", body={"email": email("p0"), "password": PASSWORD, "firstName": "Smoke", "lastName": "P0"})
+    c.status("patient p0 signs up", r, 201, required=True)
+    c.check("a new signup's address is not confirmed yet", r.get("emailVerified") is False, r.get("emailVerified"))
+    p0 = login(email("p0"), PASSWORD, "p0 signs in before confirming the address")
+    c.status("a confirmation link can be requested again",
+             api.call("POST", "/auth/verify-email/resend", p0), 204)
+    c.status("an unknown confirmation link is refused",
+             api.call("POST", "/auth/verify-email", body={"token": "not-a-real-token"}), 400, "invalid-verification-link")
+    # Booking needs a confirmed address. The link only reaches an inbox (or, on dev, the log),
+    # so the booking patients are invited by the admin instead: accepting an invite confirms it.
     for tag in ("p1", "p2"):
-        r = api.call("POST", "/auth/signup", body={"email": email(tag), "password": PASSWORD, "firstName": "Smoke", "lastName": tag.upper()})
-        c.status(f"patient {tag} signs up", r, 201, required=True)
+        r = api.call("POST", "/users", admin, {"email": email(tag), "firstName": "Smoke", "lastName": tag.upper(), "role": "PATIENT"})
+        c.status(f"admin invites patient {tag}", r, 201, required=True)
+        token = r.get("invite", "token") or (r.get("invite", "acceptUrl") or "").partition("#token=")[2]
+        c.status(f"patient {tag} accepts the invite", api.call("POST", "/auth/accept-invite",
+                                                                body={"token": token, "password": PASSWORD}), 204, required=True)
     p1 = login(email("p1"), PASSWORD, "p1 signs in (mobile)")
     p2 = login(email("p2"), PASSWORD, "p2 signs in (mobile)")
     r = api.call("POST", "/auth/login", body={"email": email("p2"), "password": PASSWORD}, headers={"X-Dialink-Client": "web"})
@@ -330,6 +343,7 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     r, starts = free(p1, dr_profile)
     c.check("16 free slots on an empty day", r.status == 200 and r.get("totalElements") == 16, f"{r.status} {r.get('totalElements')}")
     key = str(uuid.uuid4())
+    c.status("a patient whose address is not confirmed cannot book", book(p0, dr_profile, at(15)), 403, "email-not-verified")
     r = book(p1, dr_profile, at(10), key)
     c.status("p1 books 10:00 with an Idempotency-Key", r, 201, required=True)
     a1 = r.get("id")

@@ -7,6 +7,7 @@ import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
+import com.tmdc.dialink.user.EmailVerificationService;
 import com.tmdc.dialink.user.InviteService;
 import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
@@ -44,22 +45,25 @@ class AuthServiceTest {
     private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
     private final InviteService invites = mock(InviteService.class);
     private final MfaService mfa = mock(MfaService.class);
+    private final EmailVerificationService verification = mock(EmailVerificationService.class);
     private AuthService service;
 
     @BeforeEach
     void setUp() {
         when(encoder.encode(anyString())).thenReturn("$argon2id$dummy");
-        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites, mfa);
+        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites, mfa, verification);
     }
 
     @Test
-    void signupAlwaysCreatesAPatient() {
-        when(accounts.create(any(), any()))
-                .thenReturn(User.newPatient(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$x", NOW));
+    void signupAlwaysCreatesAPatientAndSendsAVerificationLink() {
+        User created = User.newPatient(new NewAccount("a@example.com", "Test", "User", null, Role.PATIENT), "$argon2id$x", NOW);
+        when(accounts.signUp(any(), any())).thenReturn(created);
 
-        service.signup(new SignupRequest("a@example.com", "long-enough-password", "Ada", "Obi", null));
+        assertThat(service.signup(new SignupRequest("a@example.com", "long-enough-password", "Ada", "Obi", null))
+                .emailVerified()).isFalse();
 
-        verify(accounts).create(new NewAccount("a@example.com", "Ada", "Obi", null, Role.PATIENT), "long-enough-password");
+        verify(accounts).signUp(new NewAccount("a@example.com", "Ada", "Obi", null, Role.PATIENT), "long-enough-password");
+        verify(verification).send(created);
     }
 
     @Test

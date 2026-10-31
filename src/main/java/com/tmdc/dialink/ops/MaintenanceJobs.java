@@ -1,6 +1,8 @@
 package com.tmdc.dialink.ops;
 
 import com.tmdc.dialink.crypto.KeyProvider;
+import com.tmdc.dialink.email.EmailOutbox;
+import com.tmdc.dialink.user.AccountTokens;
 import com.tmdc.dialink.crypto.PhiReencryption;
 import com.tmdc.dialink.idempotency.IdempotencyService;
 import com.tmdc.dialink.mfa.MfaService;
@@ -13,9 +15,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Hourly cleanup of short-lived operational rows (OPEN_QUESTIONS #26): idempotency keys,
- * rate-limit counters and expired MFA challenges. Safe to run on
- * every instance at once: each run is one idempotent DELETE per table.
- * Also drives PHI re-encryption during a key rotation (also safe on several instances).
+ * rate-limit counters, expired MFA challenges and account links, and sent emails. Safe to
+ * run on every instance at once: each run is one idempotent DELETE per table.
+ * Also drives PHI re-encryption during a key rotation and retries queued email (both safe
+ * on several instances). Jobs only run while an instance is up, so prod needs the
+ * keep-warm ping (OPEN_QUESTIONS #11) for email retries to be timely.
  */
 @Configuration
 @EnableScheduling
@@ -28,14 +32,19 @@ public class MaintenanceJobs {
     private final MfaService mfa;
     private final PhiReencryption phiReencryption;
     private final KeyProvider keys;
+    private final AccountTokens accountTokens;
+    private final EmailOutbox emailOutbox;
 
     public MaintenanceJobs(IdempotencyService idempotency, RateLimiter rateLimiter, MfaService mfa,
-                           PhiReencryption phiReencryption, KeyProvider keys) {
+                           PhiReencryption phiReencryption, KeyProvider keys, AccountTokens accountTokens,
+                           EmailOutbox emailOutbox) {
         this.idempotency = idempotency;
         this.rateLimiter = rateLimiter;
         this.mfa = mfa;
         this.phiReencryption = phiReencryption;
         this.keys = keys;
+        this.accountTokens = accountTokens;
+        this.emailOutbox = emailOutbox;
     }
 
     @Scheduled(initialDelayString = "PT15M", fixedDelayString = "PT1H")
@@ -43,7 +52,19 @@ public class MaintenanceJobs {
         int keys = idempotency.purgeExpired();
         int counters = rateLimiter.purgeExpired();
         int challenges = mfa.purgeExpired();
-        log.info("Purged {} expired idempotency keys, {} rate-limit counters and {} MFA challenges", keys, counters, challenges);
+        int links = accountTokens.purgeExpired();
+        int emails = emailOutbox.purgeFinished();
+        log.info("Purged {} expired idempotency keys, {} rate-limit counters, {} MFA challenges, {} account links and {} sent emails",
+                keys, counters, challenges, links, emails);
+    }
+
+    /** Emails are sent right after commit; this retries failures and anything a stopped instance left behind. */
+    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "PT1M")
+    public void sendQueuedEmail() {
+        int sent = emailOutbox.sendDue();
+        if (sent > 0) {
+            log.info("Sent {} queued emails", sent);
+        }
     }
 
     /**

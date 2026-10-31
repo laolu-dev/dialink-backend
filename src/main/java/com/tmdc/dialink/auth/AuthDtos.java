@@ -59,6 +59,14 @@ public final class AuthDtos {
         }
     }
 
+    /** The token from a verification link. */
+    public record VerifyEmailRequest(@NotBlank @Size(max = 128) String token) {
+        @Override
+        public String toString() {
+            return "VerifyEmailRequest[***]";
+        }
+    }
+
     /** {@code refreshToken} may be omitted by web clients, whose token is in the refresh cookie. */
     public record RefreshRequest(@Size(max = 128) String refreshToken) {
         @Override
@@ -174,7 +182,10 @@ public final class AuthDtos {
         }
     }
 
-    public record UserResponse(UUID id, String email, String firstName, String lastName, Role role, Instant createdAt) {
+    public record UserResponse(UUID id, String email, String firstName, String lastName, Role role,
+                               @Schema(description = "False after signup: a link to confirm the address was emailed. Booking needs it")
+                               boolean emailVerified,
+                               Instant createdAt) {
         @Override
         public String toString() {
             return "UserResponse[id=" + id + ", ***]";

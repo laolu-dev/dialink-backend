@@ -161,9 +161,13 @@ public class AppointmentService {
     private Appointment reserve(CurrentUser caller, UUID patientId, UUID providerId, Instant start, String reason,
                                 UUID replaces, Instant now) {
         BookingLimits.checkStart(start, now);
-        users.findByIdAndDeletedAtIsNull(patientId)
+        User patient = users.findByIdAndDeletedAtIsNull(patientId)
                 .filter(user -> user.getRole() == Role.PATIENT && user.getStatus() == UserStatus.ACTIVE)
                 .orElseThrow(AppointmentProblems::notAPatient);
+        // Admins book on the patient's behalf (by phone, say) and vouch for them.
+        if (!caller.isAdmin() && !patient.isEmailVerified()) {
+            throw AppointmentProblems.emailNotVerified();
+        }
         ProviderProfile provider = providers.findBookable(providerId)
                 .orElseThrow(AppointmentProblems::unknownProvider);
 

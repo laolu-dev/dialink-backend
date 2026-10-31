@@ -98,7 +98,10 @@ All secrets and connection details are read from environment variables only. Not
 | `TRACING_EXPORT_ENABLED` | no | `true` sends traces to `TRACING_OTLP_ENDPOINT`. Default `false`: spans are still created, so logs carry `traceId`/`spanId`, but nothing leaves the app. Sending traces to a service is a third party receiving data (`docs/OPEN_QUESTIONS.md` #31) |
 | `TRACING_OTLP_ENDPOINT` | with export | Full OTLP/HTTP traces URL of the tracing service, e.g. `https://otlp.example.com/v1/traces`. Auth headers go in secret env vars `MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_HEADERS_<NAME>` (e.g. `..._AUTHORIZATION`) |
 | `TRACING_SAMPLING_PROBABILITY` | no | Share of requests traced, `0.0` to `1.0`, default `0.1` |
-| `EMAIL_PROVIDER` | no | How invite emails are sent. `none` (default): nothing is sent and the link is returned to the admin. Amazon SES is planned (`docs/OPEN_QUESTIONS.md` #22) |
+| `EMAIL_PROVIDER` | no | How email is sent (`docs/OPEN_QUESTIONS.md` #22). `none` (default): nothing is sent, and invite links are returned to the admin. `log`: each email, links included, is written to the app log instead of sent; for local and dev only (the app refuses to start with it in prod). `smtp`: sent through Amazon SES's SMTP interface (see `docs/DEPLOYMENT.md`) |
+| `EMAIL_FROM` | with `smtp` | Sender, e.g. `Dialink <no-reply@dialink.example>`; the domain must be verified in SES |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | with `smtp` | SES SMTP endpoint (`email-smtp.<region>.amazonaws.com`), port `587` (STARTTLS is required), and the SMTP credentials of an IAM user that may only send email |
+| `PATIENT_LINK_BASE_URL` | no | Where patients' email links open, e.g. the mobile app's universal-link domain `https://app.example.com`. Verification links point at `<PATIENT_LINK_BASE_URL>/verify-email#token=…`. Defaults to `WEB_BASE_URL`; with neither, the email holds a code to type into the app |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
 
@@ -149,6 +152,8 @@ The public auth endpoints are limited per minute, counted in the database so the
 | `POST /auth/signup` | 5 per IP |
 | `POST /auth/refresh` | 30 per IP |
 | `POST /auth/accept-invite` | 10 per IP |
+| `POST /auth/verify-email` | 10 per IP |
+| `POST /auth/verify-email/resend` | 3 per account |
 
 Per-IP limits are higher than the per-account one because mobile carriers share one IP between many users. Values are `dialink.rate-limits.*` (`RateLimitProperties`).
 
@@ -180,6 +185,8 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/logout` | public (refresh token) | live |
 | `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
 | `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
+| `POST` | `/api/v1/auth/verify-email` | public (token from the signup email): confirms the address | live |
+| `POST` | `/api/v1/auth/verify-email/resend` | any signed-in user whose address is not confirmed | live |
 | `POST` | `/api/v1/auth/mfa/enroll` | public (MFA token from login): start authenticator setup | live |
 | `POST` | `/api/v1/auth/mfa/confirm` | public (MFA token): finish setup and sign in | live |
 | `POST` | `/api/v1/auth/mfa/verify` | public (MFA token): authenticator or recovery code, sign in | live |
@@ -231,6 +238,8 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 ### Authentication
 
 1. `POST /api/v1/auth/signup` with `{ "email", "password", "firstName", "lastName", "phone"? }` creates a **patient** account. Passwords must be 12 to 128 characters. Provider and admin accounts are created by an admin, never through signup (see *Invitations* below).
+   - Signup emails a link to confirm the address (`<PATIENT_LINK_BASE_URL>/verify-email#token=…`, single use, valid **48 hours**). The app reads the token from the fragment and calls `POST /api/v1/auth/verify-email` with `{ "token" }`.
+   - Until then the patient can sign in and browse, but booking returns `403 email-not-verified`. `GET /api/v1/users/{id}` shows `emailVerified`. `POST /api/v1/auth/verify-email/resend` sends a new link and cancels the old one. Admins may book for a patient whose address is not confirmed yet.
 2. `POST /api/v1/auth/login` returns:
    - `accessToken`: a JWT valid for 15 minutes. Send it as `Authorization: Bearer <token>`.
    - `refreshToken`: an opaque token valid for 14 days.
@@ -254,7 +263,7 @@ Failed logins always return the same `401`, whether the email is unknown, the pa
 ### Invitations (providers and admins)
 
 1. An admin calls `POST /api/v1/users` with `{ "email", "firstName", "lastName", "role", "phone"? }`. There is no password: the account is `INVITED` and cannot sign in.
-2. The response contains `invite.acceptUrl` (`<WEB_BASE_URL>/accept-invite#token=…`), valid for **72 hours** and **single use**. Until invite emails are enabled, the admin sends this link to the person themselves. `POST /api/v1/users/{id}/invite` issues a new link and cancels the old one.
+2. With `EMAIL_PROVIDER=smtp` the link (`<WEB_BASE_URL>/accept-invite#token=…`, valid for **72 hours**, **single use**) is emailed and the response says `invite.emailed: true`. Otherwise the response contains `invite.acceptUrl` and the admin sends it to the person themselves. `POST /api/v1/users/{id}/invite` issues a new link and cancels the old one.
 3. The web app's accept-invite page reads the token from the URL fragment and calls `POST /api/v1/auth/accept-invite` with `{ "token", "password" }`. The account becomes active and the person signs in normally. The admin never knows the password.
 
 ### Web clients (admin and provider apps)
