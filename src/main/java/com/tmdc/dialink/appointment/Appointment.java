@@ -59,6 +59,10 @@ public class Appointment {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    /** When the patient was reminded (or confirmed close enough to the start not to need it). */
+    @Column(name = "reminder_sent_at")
+    private Instant reminderSentAt;
+
     /** The appointment this one replaced when it was rescheduled, or null. */
     @Column(name = "rescheduled_from", updatable = false)
     private UUID rescheduledFrom;
@@ -92,6 +96,10 @@ public class Appointment {
         status = next;
         updatedAt = now;
         return previous;
+    }
+
+    void markReminded(Instant now) {
+        reminderSentAt = now;
     }
 
     void softDelete(Instant now) {

@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,6 +24,20 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
     Optional<Appointment> findForUpdate(@Param("id") UUID id);
 
     Page<Appointment> findAllByDeletedAtIsNull(Pageable pageable);
+
+    /**
+     * Confirmed appointments starting in [from, to) whose patient has not been reminded,
+     * locked so instances share the work (AppointmentReminders). Needs dialink.role = SYSTEM
+     * to see past RLS.
+     */
+    @Query(value = """
+            SELECT * FROM appointments
+            WHERE status = 'CONFIRMED' AND reminder_sent_at IS NULL AND deleted_at IS NULL
+              AND start_time >= :from AND start_time < :to
+            ORDER BY start_time, id
+            LIMIT :limit
+            FOR UPDATE SKIP LOCKED""", nativeQuery = true)
+    List<Appointment> lockDueReminders(@Param("from") Instant from, @Param("to") Instant to, @Param("limit") int limit);
 
     /** Serialises bookings by one patient for the rest of the transaction, so the limit counts cannot race. */
     @Query(value = "select cast(pg_advisory_xact_lock(hashtextextended(:key, 0)) as text)", nativeQuery = true)

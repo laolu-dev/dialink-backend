@@ -1,5 +1,6 @@
 package com.tmdc.dialink.ops;
 
+import com.tmdc.dialink.appointment.AppointmentReminders;
 import com.tmdc.dialink.crypto.KeyProvider;
 import com.tmdc.dialink.email.EmailOutbox;
 import com.tmdc.dialink.user.AccountTokens;
@@ -17,8 +18,8 @@ import org.springframework.scheduling.annotation.Scheduled;
  * Hourly cleanup of short-lived operational rows (OPEN_QUESTIONS #26): idempotency keys,
  * rate-limit counters, expired MFA challenges and account links, and sent emails. Safe to
  * run on every instance at once: each run is one idempotent DELETE per table.
- * Also drives PHI re-encryption during a key rotation and retries queued email (both safe
- * on several instances). Jobs only run while an instance is up, so prod needs the
+ * Also drives PHI re-encryption during a key rotation, appointment reminders and email
+ * retries (all safe on several instances). Jobs only run while an instance is up, so prod needs the
  * keep-warm ping (OPEN_QUESTIONS #11) for email retries to be timely.
  */
 @Configuration
@@ -34,10 +35,11 @@ public class MaintenanceJobs {
     private final KeyProvider keys;
     private final AccountTokens accountTokens;
     private final EmailOutbox emailOutbox;
+    private final AppointmentReminders reminders;
 
     public MaintenanceJobs(IdempotencyService idempotency, RateLimiter rateLimiter, MfaService mfa,
                            PhiReencryption phiReencryption, KeyProvider keys, AccountTokens accountTokens,
-                           EmailOutbox emailOutbox) {
+                           EmailOutbox emailOutbox, AppointmentReminders reminders) {
         this.idempotency = idempotency;
         this.rateLimiter = rateLimiter;
         this.mfa = mfa;
@@ -45,6 +47,7 @@ public class MaintenanceJobs {
         this.keys = keys;
         this.accountTokens = accountTokens;
         this.emailOutbox = emailOutbox;
+        this.reminders = reminders;
     }
 
     @Scheduled(initialDelayString = "PT15M", fixedDelayString = "PT1H")
@@ -56,6 +59,15 @@ public class MaintenanceJobs {
         int emails = emailOutbox.purgeFinished();
         log.info("Purged {} expired idempotency keys, {} rate-limit counters, {} MFA challenges, {} account links and {} sent emails",
                 keys, counters, challenges, links, emails);
+    }
+
+    /** Day-before reminders for confirmed appointments; each is sent once across all instances. */
+    @Scheduled(initialDelayString = "PT2M", fixedDelayString = "PT5M")
+    public void sendAppointmentReminders() {
+        int queued = reminders.sendDue();
+        if (queued > 0) {
+            log.info("Queued {} appointment reminders", queued);
+        }
     }
 
     /** Emails are sent right after commit; this retries failures and anything a stopped instance left behind. */

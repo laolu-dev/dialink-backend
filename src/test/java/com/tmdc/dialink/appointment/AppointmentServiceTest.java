@@ -54,7 +54,7 @@ class AppointmentServiceTest {
     private final UserRepository users = mock(UserRepository.class);
     private final IdempotencyService idempotency = mock(IdempotencyService.class);
     private final AppointmentService service = new AppointmentService(appointments, audits, providers, schedules, users,
-            idempotency, JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC));
+            idempotency, JsonMapper.builder().build(), mock(AppointmentNotifier.class), Clock.fixed(NOW, ZoneOffset.UTC));
 
     private final UUID providerId = UUID.randomUUID();
     private final CurrentUser patient = new CurrentUser(UUID.randomUUID(), Role.PATIENT);
