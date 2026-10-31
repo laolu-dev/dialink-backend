@@ -51,7 +51,8 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         when(encoder.encode(anyString())).thenReturn("$argon2id$dummy");
-        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites, mfa, verification);
+        service = new AuthService(users, accounts, encoder, accessTokens, refreshTokens, invites, mfa, verification,
+                null, null, java.time.Clock.systemUTC());
     }
 
     @Test

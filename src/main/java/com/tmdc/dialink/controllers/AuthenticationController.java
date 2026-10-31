@@ -3,6 +3,7 @@ package com.tmdc.dialink.controllers;
 import com.tmdc.dialink.auth.AuthDtos.AcceptInviteRequest;
 import com.tmdc.dialink.auth.AuthDtos.ChangePasswordRequest;
 import com.tmdc.dialink.auth.AuthDtos.ForgotPasswordRequest;
+import com.tmdc.dialink.auth.AuthDtos.GoogleSignInRequest;
 import com.tmdc.dialink.auth.AuthDtos.ResetPasswordRequest;
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.MfaChallengeResponse;
@@ -19,6 +20,7 @@ import com.tmdc.dialink.auth.AuthDtos.UserResponse;
 import com.tmdc.dialink.auth.AuthDtos.VerifyEmailRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
+import com.tmdc.dialink.auth.AuthService.GoogleOutcome;
 import com.tmdc.dialink.auth.AuthService.LoginOutcome;
 import com.tmdc.dialink.auth.PasswordService;
 import com.tmdc.dialink.mfa.MfaService;
@@ -38,6 +40,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -187,6 +190,26 @@ public class AuthenticationController {
         return tokens(outcome.tokens(), RefreshCookie.isWebClient(client));
     }
 
+    @PostMapping("/google")
+    @Operation(summary = "Sign in with Google (patients)",
+            description = "Public. The mobile app signs in with Google and sends the ID token it gets. A Google account signed in before opens the same Dialink account. Otherwise, if Google has verified the address and it belongs to a patient account, Google is linked to that account; if no account has it, a patient account is created, with the address confirmed and no password (forgot-password sets one). Providers and admins sign in with their password and authenticator instead.")
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
+    @ApiResponse(responseCode = "200", description = "Signed in to an existing account")
+    @ApiResponse(responseCode = "201", description = "A new patient account was created and signed in")
+    @ApiResponse(responseCode = "401", description = "The ID token is invalid, expired or for another app (invalid-google-token), the account is not active, or Google has not verified the address (google-email-not-verified)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "403", description = "The address belongs to a provider or admin (google-sign-in-patients-only)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "Google sign-in is not configured (google-sign-in-disabled)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The account is already linked to a different Google account (google-account-conflict)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<TokenResponse> google(@Valid @RequestBody GoogleSignInRequest request,
+                                                @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                                @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client,
+                                                HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.LOGIN_IP, servletRequest.getRemoteAddr());
+        GoogleOutcome outcome = authService.googleSignIn(request.idToken(), deviceInfo(userAgent));
+        return tokens(outcome.tokens(), RefreshCookie.isWebClient(client), outcome.created() ? HttpStatus.CREATED : HttpStatus.OK);
+    }
+
     @PostMapping("/mfa/enroll")
     @Operation(summary = "Start setting up an authenticator (providers and admins)",
             description = "Public; the mfaToken from login (mfaRequired: ENROLL) is the credential. Returns a new secret to show as a QR code. Calling it again replaces a secret that was never confirmed.")
@@ -297,10 +320,14 @@ public class AuthenticationController {
     }
 
     private static ResponseEntity<TokenResponse> tokens(TokenResponse tokens, boolean web) {
+        return tokens(tokens, web, HttpStatus.OK);
+    }
+
+    private static ResponseEntity<TokenResponse> tokens(TokenResponse tokens, boolean web, HttpStatus status) {
         if (!web) {
-            return ResponseEntity.ok(tokens);
+            return ResponseEntity.status(status).body(tokens);
         }
-        return ResponseEntity.ok()
+        return ResponseEntity.status(status)
                 .header(HttpHeaders.SET_COOKIE, RefreshCookie.issue(tokens.refreshToken()).toString())
                 .body(tokens.withoutRefreshToken());
     }

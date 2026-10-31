@@ -104,6 +104,7 @@ All secrets and connection details are read from environment variables only. Not
 | `EMAIL_PROVIDER` | no | How email is sent (`docs/OPEN_QUESTIONS.md` #22). `none` (default): nothing is sent, and invite links are returned to the admin. `log`: each email, links included, is written to the app log instead of sent; for local and dev only (the app refuses to start with it in prod). `smtp`: sent through Amazon SES's SMTP interface (see `docs/DEPLOYMENT.md`) |
 | `EMAIL_FROM` | with `smtp` | Sender, e.g. `Dialink <no-reply@dialink.example>`; the domain must be verified in SES |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | with `smtp` | SES SMTP endpoint (`email-smtp.<region>.amazonaws.com`), port `587` (STARTTLS is required), and the SMTP credentials of an IAM user that may only send email |
+| `GOOGLE_CLIENT_IDS` | no | The mobile apps' Google OAuth client IDs (Android, iOS), comma-separated. Unset turns Google sign-in off (`docs/DEPLOYMENT.md`) |
 | `PATIENT_LINK_BASE_URL` | no | Where patients' email links open, e.g. the mobile app's universal-link domain `https://app.example.com`. Verification links point at `<PATIENT_LINK_BASE_URL>/verify-email#token=…`. Defaults to `WEB_BASE_URL`; with neither, the email holds a code to type into the app |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
@@ -153,6 +154,7 @@ The public auth endpoints are limited per minute, counted in the database so the
 | :--- | :--- |
 | `POST /auth/login` | 5 per account (whatever the IP) and 20 per IP |
 | `POST /auth/signup` | 5 per IP |
+| `POST /auth/google` | 20 per IP (shared with login) |
 | `POST /auth/refresh` | 30 per IP |
 | `POST /auth/accept-invite` | 10 per IP |
 | `POST /auth/verify-email` | 10 per IP |
@@ -191,6 +193,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/logout` | public (refresh token) | live |
 | `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
 | `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
+| `POST` | `/api/v1/auth/google` | public (Google ID token): patients sign in or sign up with Google | live |
 | `POST` | `/api/v1/auth/verify-email` | public (token from the signup email): confirms the address | live |
 | `POST` | `/api/v1/auth/verify-email/resend` | any signed-in user whose address is not confirmed | live |
 | `POST` | `/api/v1/auth/forgot-password` | public: emails a reset link (always `202`) | live |
@@ -265,6 +268,10 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 5. **Forgotten password:** `POST /api/v1/auth/forgot-password` with `{ "email" }` always answers `202`, so it never reveals whether an account exists. An active account gets a link (`<PATIENT_LINK_BASE_URL or WEB_BASE_URL>/reset-password#token=…`, single use, valid **30 minutes**, only the newest works). `POST /api/v1/auth/reset-password` with `{ "token", "password" }` sets the new password, confirms the address and ends every session. Providers and admins still enter their authenticator code at the next sign-in.
 6. **Changing the password:** `POST /api/v1/auth/change-password` (authenticated) with `{ "currentPassword", "newPassword" }` ends every session, including this one, and returns a new token pair for this device (web clients get the cookie). A wrong current password is `400 wrong-password`.
 7. Both send a "your password was changed" email.
+8. **Google sign-in (patients only):** the app signs in with Google on the device and sends `POST /api/v1/auth/google` with `{ "idToken" }`. The response is the same token pair as `login`: `201` when a new patient account was created, `200` otherwise.
+   - A Google account used before always opens the same Dialink account, even if its email changes.
+   - Otherwise Google must have verified the address (`401 google-email-not-verified` if not). An existing patient with that address is linked and their address counts as confirmed; a new address gets a patient account with a confirmed address and **no password** (`forgot-password` sets one). Names come from Google.
+   - Providers and admins get `403 google-sign-in-patients-only`: they sign in with a password and their authenticator. A suspended or deactivated account gets `401`. An account already linked to a different Google account gets `409 google-account-conflict`.
 
 **MFA for providers and admins (required).** For them, `login` returns no tokens but `{ "mfaRequired": "ENROLL" | "VERIFY", "mfaToken", "expiresIn" }` (10 minutes):
 

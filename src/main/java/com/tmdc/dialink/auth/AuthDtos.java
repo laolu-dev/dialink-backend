@@ -88,6 +88,14 @@ public final class AuthDtos {
     }
 
     /** The token from a verification link. */
+    @Schema(description = "The ID token from Google Sign-In on the device")
+    public record GoogleSignInRequest(@NotBlank @Size(max = 4096) String idToken) {
+        @Override
+        public String toString() {
+            return "GoogleSignInRequest[***]";
+        }
+    }
+
     public record VerifyEmailRequest(@NotBlank @Size(max = 128) String token) {
         @Override
         public String toString() {

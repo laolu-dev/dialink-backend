@@ -39,7 +39,7 @@ public class User {
     @Column(name = "last_name", length = 100)
     private String lastName;
 
-    /** Null only while {@link UserStatus#INVITED}. */
+    /** Null while {@link UserStatus#INVITED}, and for a patient who signed up with Google until they choose one. */
     @Column(name = "password_hash")
     private String passwordHash;
 
@@ -78,6 +78,17 @@ public class User {
     public static User newPatient(NewAccount account, String passwordHash, Instant now) {
         User user = create(account.withRole(Role.PATIENT), passwordHash, now);
         user.emailVerifiedAt = null;
+        return user;
+    }
+
+    /**
+     * A patient who signed up with Google: active, no password, and an address Google has
+     * verified. Only reachable through {@link UserAccounts}.
+     */
+    static User googlePatient(NewAccount account, Instant now) {
+        User user = blank(account.withRole(Role.PATIENT), now);
+        user.status = UserStatus.ACTIVE;
+        user.emailVerifiedAt = now;
         return user;
     }
 

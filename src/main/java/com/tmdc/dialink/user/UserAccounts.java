@@ -40,6 +40,14 @@ public class UserAccounts {
         return save(User.newPatient(normalized, passwordEncoder.encode(rawPassword), clock.instant()));
     }
 
+    /** Google sign-in by someone with no account: always a patient, no password, address verified by Google. */
+    @Transactional
+    public User signUpWithGoogle(NewAccount account) {
+        NewAccount normalized = normalize(account);
+        return save(User.googlePatient(new NewAccount(normalized.email(), limit(normalized.firstName()),
+                limit(normalized.lastName()), null, Role.PATIENT), clock.instant()));
+    }
+
     /** An account with no password yet, for an admin invite. See {@link InviteService}. */
     @Transactional
     public User createInvited(NewAccount account) {
@@ -65,6 +73,11 @@ public class UserAccounts {
 
     private static String trim(String value) {
         return value == null ? null : value.strip();
+    }
+
+    /** Names from another provider can be longer than ours (100). */
+    private static String limit(String name) {
+        return name == null || name.length() <= 100 ? name : name.substring(0, 100);
     }
 
     public static String normalizeEmail(String email) {

@@ -7,6 +7,9 @@ import com.tmdc.dialink.auth.AuthDtos.SignupRequest;
 import com.tmdc.dialink.auth.AuthDtos.TokenResponse;
 import com.tmdc.dialink.auth.AuthDtos.UserResponse;
 import com.tmdc.dialink.auth.AuthProblems.InvalidCredentialsException;
+import com.tmdc.dialink.auth.AuthProblems.InvalidGoogleTokenException;
+import com.tmdc.dialink.auth.GoogleIdTokens.GoogleIdentity;
+import com.tmdc.dialink.common.ProblemException;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.mfa.InvalidMfaException;
 import com.tmdc.dialink.mfa.MfaService;
@@ -17,12 +20,18 @@ import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserAccounts;
+import com.tmdc.dialink.user.UserIdentity;
+import com.tmdc.dialink.user.UserIdentityRepository;
 import com.tmdc.dialink.user.UserRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,6 +47,9 @@ public class AuthService {
     private final InviteService invites;
     private final MfaService mfa;
     private final EmailVerificationService verification;
+    private final GoogleIdTokens googleTokens;
+    private final UserIdentityRepository identities;
+    private final Clock clock;
 
     /**
      * Hash compared against when the email is unknown, so unknown-email and wrong-password
@@ -47,7 +59,8 @@ public class AuthService {
 
     public AuthService(UserRepository users, UserAccounts accounts, PasswordEncoder passwordEncoder,
                        AccessTokenService accessTokens, RefreshTokenService refreshTokens, InviteService invites,
-                       MfaService mfa, EmailVerificationService verification) {
+                       MfaService mfa, EmailVerificationService verification, GoogleIdTokens googleTokens,
+                       UserIdentityRepository identities, Clock clock) {
         this.users = users;
         this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
@@ -56,6 +69,9 @@ public class AuthService {
         this.invites = invites;
         this.mfa = mfa;
         this.verification = verification;
+        this.googleTokens = googleTokens;
+        this.identities = identities;
+        this.clock = clock;
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
         this.dummyHash = passwordEncoder.encode(Base64.getEncoder().encodeToString(random));
@@ -102,6 +118,66 @@ public class AuthService {
                     MfaService.CHALLENGE_TTL.toSeconds()));
         }
         return new LoginOutcome(issue(user, deviceInfo), null);
+    }
+
+    /** Tokens after Google sign-in; {@code created} when it made a new patient account. */
+    public record GoogleOutcome(TokenResponse tokens, boolean created) {
+        @Override
+        public String toString() {
+            return "GoogleOutcome[created=" + created + ", ***]";
+        }
+    }
+
+    /**
+     * Google sign-in, for patients only (providers and admins need a password and an
+     * authenticator). A Google account already linked signs in to its Dialink account.
+     * Otherwise its verified address decides: an existing patient account with that address
+     * is linked (Google has proved the person owns it), and a new address gets a new patient
+     * account with no password.
+     */
+    @Transactional
+    public GoogleOutcome googleSignIn(String idToken, String deviceInfo) {
+        GoogleIdentity google = googleTokens.verify(idToken);
+        Instant now = clock.instant();
+        Optional<UserIdentity> linked = identities.findByProviderAndSubject(UserIdentity.Provider.GOOGLE, google.subject());
+        if (linked.isPresent()) {
+            User user = users.findByIdAndDeletedAtIsNull(linked.get().getUserId())
+                    .filter(User::canAuthenticate)
+                    .orElseThrow(InvalidGoogleTokenException::new);
+            linked.get().markUsed(now);
+            return new GoogleOutcome(issue(user, deviceInfo), false);
+        }
+        if (google.email() == null || !google.emailVerified()) {
+            throw new ProblemException(HttpStatus.UNAUTHORIZED, "google-email-not-verified", "Email not verified",
+                    "Your Google account's email address is not verified. Verify it with Google, or sign up with "
+                            + "your email and a password.");
+        }
+        Optional<User> existing = users.findActiveByEmail(UserAccounts.normalizeEmail(google.email()));
+        boolean created = existing.isEmpty();
+        User user;
+        if (created) {
+            user = accounts.signUpWithGoogle(new NewAccount(google.email(), google.givenName(), google.familyName(),
+                    null, Role.PATIENT));
+        } else {
+            user = existing.get();
+            if (user.getRole() != Role.PATIENT) {
+                throw new ProblemException(HttpStatus.FORBIDDEN, "google-sign-in-patients-only",
+                        "Google sign-in is for patients", "Sign in with your email, password and authenticator app.");
+            }
+            if (!user.canAuthenticate()) {
+                throw new InvalidGoogleTokenException();
+            }
+            user.markEmailVerified(now);
+        }
+        try {
+            identities.saveAndFlush(UserIdentity.link(user.getId(), UserIdentity.Provider.GOOGLE, google.subject(), now));
+        } catch (DataIntegrityViolationException e) {
+            // A concurrent sign-in linked it first, or this account is linked to another Google account.
+            throw ProblemException.conflict("google-account-conflict", "Google account already linked",
+                    "This Dialink account is linked to a different Google account. Sign in with that one, or with "
+                            + "your email and password.");
+        }
+        return new GoogleOutcome(issue(user, deviceInfo), created);
     }
 
     @Transactional(noRollbackFor = InvalidMfaException.class)
