@@ -10,6 +10,7 @@ The backend runs on Vercel as a container (`Dockerfile.vercel` + `vercel.json`).
 | Push to `dev` (merged PR) | all of the above → `deploy` in the `dev` environment (migrate, then deploy) |
 | Push to `main` (merged PR) | all of the above → `deploy` in the `production` environment (migrate, then deploy) |
 
+- **Documentation never runs CI.** A change made only to Markdown files or `docs/` skips every job. On a pull request, only the small `changes` job runs: branch protection needs the checks to report, and a skipped job counts as passed. A push of only documentation to `dev` or `main` starts no run and does not redeploy. A pull request that changes only helper scripts or repo config runs just the scans. Any change to `src/`, the build files, the Docker or Vercel config or the workflow runs everything. Secrets in documentation are then caught only by a local pre-commit secret scan (for example ggshield), so keep one installed.
 - Any failing test, any fixable HIGH or CRITICAL vulnerability, or any committed secret stops the pipeline before migrations run.
 - A per-branch `concurrency` group serialises deploys per environment, so two merges never migrate or deploy concurrently.
 - Migrations run before the deploy. A migration must therefore be compatible with the code already running (expand, then contract): add columns or tables first, and remove them in a later release.
