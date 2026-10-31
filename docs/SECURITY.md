@@ -15,7 +15,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Credentials: passwords, MFA secrets, recovery codes, emailed links | `users`, `mfa_*`, `account_tokens`, `email_outbox` | Argon2id passwords; MFA secrets encrypted like PHI; recovery codes, refresh tokens, invite, email-link and MFA challenge tokens stored only as SHA-256; queued email bodies (which hold links) encrypted like PHI and deleted a day after sending |
 | Sessions | access and refresh tokens | 15-minute JWTs checked against the account on every request; rotating 14-day refresh tokens with reuse detection |
 | Keys | `JWT_SECRET`, `PHI_ENCRYPTION_KEY`, database passwords | Environment variables in Vercel and GitHub environment secrets (limited to the deploy branch); never in the repo, logs or chat |
-| The audit trail | `appointment_audit_log` | Append-only: the app role can only insert and read, and a trigger blocks changes for everyone |
+| The audit trail | `appointment_audit_log`, `account_status_audit_log` | Append-only: the app role can only insert and read, and a trigger blocks changes for everyone |
 
 ### Who might attack, and how we respond
 
@@ -27,7 +27,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Patient reading another patient's data (IDOR) | Changing an id in the URL | Ownership in the service layer and RLS in the database; unknown and other people's ids give the same 404 |
 | A provider exceeding their role | Reading patients they don't treat | Providers see only their own appointments, and a patient's profile only while they have an active appointment (service layer and RLS) |
 | Compromised or malicious admin | Bulk export, quiet edits | MFA required; admins cannot reset their own MFA; audit log of every appointment change with user, request id and IP; append-only audit table |
-| Suspended or demoted staff | Keeps using a session | Every request re-checks the account's status and role |
+| Suspended or departed staff | Keeps using a session | Admins suspend or deactivate the account: its sessions end at once (every request re-checks status and role), its upcoming appointments are cancelled, and the change is recorded in the append-only `account_status_audit_log` |
 | Database leak or backup theft | Dump of the database | PHI and MFA secrets are ciphertext; secrets are hashes; the key is not in the database |
 | SQL injection, mass assignment | Crafted input | JPA with bound parameters only; DTOs with Bean Validation; unknown JSON fields rejected |
 | Browser attacks on the web apps | XSS, clickjacking, CSRF | API responses carry a deny-all CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`; refresh cookie only honoured with the `X-Dialink-Client: web` header; CORS allow-list of exact origins |

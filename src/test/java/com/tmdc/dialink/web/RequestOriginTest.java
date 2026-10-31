@@ -1,4 +1,4 @@
-package com.tmdc.dialink.appointment;
+package com.tmdc.dialink.web;
 
 import org.junit.jupiter.api.Test;
 

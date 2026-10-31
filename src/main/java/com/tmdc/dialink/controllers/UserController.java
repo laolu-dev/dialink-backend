@@ -1,5 +1,8 @@
 package com.tmdc.dialink.controllers;
 
+import com.tmdc.dialink.account.AccountStatusService;
+import com.tmdc.dialink.account.AccountStatusService.StatusAuditEntry;
+import com.tmdc.dialink.account.AccountStatusService.StatusChange;
 import com.tmdc.dialink.common.PageResponse;
 import com.tmdc.dialink.mfa.MfaService;
 import com.tmdc.dialink.security.CurrentUser;
@@ -43,10 +46,12 @@ public class UserController {
 
     private final UserService userService;
     private final MfaService mfaService;
+    private final AccountStatusService statuses;
 
-    public UserController(UserService userService, MfaService mfaService) {
+    public UserController(UserService userService, MfaService mfaService, AccountStatusService statuses) {
         this.userService = userService;
         this.mfaService = mfaService;
+        this.statuses = statuses;
     }
 
     @GetMapping
@@ -105,6 +110,51 @@ public class UserController {
     @ApiResponse(responseCode = "409", description = "The account already has a password", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public InviteDetails reissueInvite(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return userService.reissueInvite(CurrentUser.from(jwt), id);
+    }
+
+    @PostMapping("/{id}/suspend")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Suspend an account (admin only)", description = "Temporary: the account can be reactivated. Its sessions end at once, and its upcoming appointments (as patient or provider) are cancelled and the other side is emailed. A suspended provider leaves the directory. Admins cannot suspend themselves.")
+    @ApiResponse(responseCode = "200", description = "Suspended; says how many appointments were cancelled")
+    @ApiResponse(responseCode = "403", description = "Not an admin, or your own account", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The account is not ACTIVE", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public StatusChange suspend(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return statuses.suspend(CurrentUser.from(jwt), id);
+    }
+
+    @PostMapping("/{id}/reactivate")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Reactivate a suspended account (admin only)", description = "The person signs in again normally. Cancelled appointments stay cancelled.")
+    @ApiResponse(responseCode = "200", description = "Active again")
+    @ApiResponse(responseCode = "403", description = "Not an admin, or your own account", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "The account is not SUSPENDED (a deactivated account cannot come back)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public StatusChange reactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return statuses.reactivate(CurrentUser.from(jwt), id);
+    }
+
+    @PostMapping("/{id}/deactivate")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Deactivate an account for good (admin only)", description = "For someone who has left, or an invite that will never be accepted. Final: it cannot be reactivated. Like a suspension it ends sessions and cancels upcoming appointments. The account and its history are kept, and the email address stays taken.")
+    @ApiResponse(responseCode = "200", description = "Deactivated")
+    @ApiResponse(responseCode = "403", description = "Not an admin, or your own account", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "Already deactivated", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public StatusChange deactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return statuses.deactivate(CurrentUser.from(jwt), id);
+    }
+
+    @GetMapping("/{id}/status-history")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Who changed an account's status, and when (admin only)", description = "Newest first, from the append-only account status audit log.")
+    @ApiResponse(responseCode = "200", description = "A page of status changes")
+    @ApiResponse(responseCode = "403", description = "Not an admin", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "No such user", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public PageResponse<StatusAuditEntry> statusHistory(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                        @RequestParam(defaultValue = "0") @Min(0) int page,
+                                                        @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
+        return statuses.history(CurrentUser.from(jwt), id, page, size);
     }
 
     @PostMapping("/{id}/mfa/reset")

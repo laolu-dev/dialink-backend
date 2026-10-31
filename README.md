@@ -203,6 +203,10 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/users` | admin: invites an account of any role (the only way to create providers and admins) | live |
 | `POST` | `/api/v1/users/{id}/mfa/reset` | admin, for another provider or admin (lost phone) | live |
 | `POST` | `/api/v1/users/{id}/invite` | admin: new invite link for an account that has not accepted yet | live |
+| `POST` | `/api/v1/users/{id}/suspend` | admin, for anyone but themselves | live |
+| `POST` | `/api/v1/users/{id}/reactivate` | admin: a suspended account becomes active again | live |
+| `POST` | `/api/v1/users/{id}/deactivate` | admin: closes an account for good (or withdraws an invite) | live |
+| `GET` | `/api/v1/users/{id}/status-history` | admin: who changed the account's status, and when | live |
 | `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, a provider they have an appointment with (not cancelled), admin | live |
 | `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
 | `GET` | `/api/v1/providers` | any signed-in user (bookable providers only) | live |
@@ -275,6 +279,13 @@ Failed logins always return the same `401`, whether the email is unknown, the pa
 1. An admin calls `POST /api/v1/users` with `{ "email", "firstName", "lastName", "role", "phone"? }`. There is no password: the account is `INVITED` and cannot sign in.
 2. With `EMAIL_PROVIDER=smtp` the link (`<WEB_BASE_URL>/accept-invite#token=…`, valid for **72 hours**, **single use**) is emailed and the response says `invite.emailed: true`. Otherwise the response contains `invite.acceptUrl` and the admin sends it to the person themselves. `POST /api/v1/users/{id}/invite` issues a new link and cancels the old one.
 3. The web app's accept-invite page reads the token from the URL fragment and calls `POST /api/v1/auth/accept-invite` with `{ "token", "password" }`. The account becomes active and the person signs in normally. The admin never knows the password.
+
+### Suspending and closing accounts
+
+- `POST /api/v1/users/{id}/suspend` (ACTIVE → SUSPENDED) is temporary; `POST /api/v1/users/{id}/reactivate` undoes it. `POST /api/v1/users/{id}/deactivate` (from ACTIVE, SUSPENDED or INVITED) is final, for someone who has left or an invite that will not be accepted. Anything else is `409 invalid-status-change`.
+- Suspending or deactivating ends every session at once and cancels the account's upcoming appointments (as patient or as provider), each with an audit row by the admin; the other side is emailed. Appointments already under way are left for the provider to close. A suspended or deactivated provider leaves the directory. The response says how many appointments were cancelled.
+- Reactivating does not bring cancelled appointments back. A deactivated account and its history are kept, and its email address stays taken.
+- Admins cannot change their own status. Every change is written to the append-only `account_status_audit_log` (`GET /api/v1/users/{id}/status-history`).
 
 ### Web clients (admin and provider apps)
 

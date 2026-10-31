@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Tells the other side of an appointment what changed, by email through the outbox, in the
@@ -76,6 +77,20 @@ public class AppointmentNotifier {
         if (!people.provider().getId().equals(caller.id())) {
             send(people.provider(), "Appointment cancelled",
                     "The appointment with " + people.patientName() + " on " + when + " was cancelled.");
+        }
+    }
+
+    /** Cancelled because an admin suspended or closed {@code closedUserId}'s account: tells the other side only. */
+    void cancelledForAccount(Appointment appointment, UUID closedUserId) {
+        People people = people(appointment);
+        String when = people.at(appointment.getStartTime());
+        if (people.provider().getId().equals(closedUserId)) {
+            send(people.patient(), "Your appointment was cancelled",
+                    "Your appointment with " + people.providerName() + " on " + when + " was cancelled because "
+                            + "the provider is no longer available on Dialink. You can book with another provider.");
+        } else {
+            send(people.provider(), "Appointment cancelled",
+                    "The appointment with " + people.patientName() + " on " + when + " was cancelled by Dialink.");
         }
     }
 

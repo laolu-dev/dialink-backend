@@ -18,6 +18,7 @@ import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import com.tmdc.dialink.user.UserRepository;
 import com.tmdc.dialink.user.UserStatus;
+import com.tmdc.dialink.web.RequestOrigin;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -325,6 +326,30 @@ public class AppointmentService {
         if (!previous.isTerminal()) {
             notifier.cancelled(appointment, caller);
         }
+    }
+
+    /**
+     * Cancels every upcoming appointment of an account an admin suspended or deactivated (as
+     * the patient, or through the provider profile), with an audit row each, and tells the
+     * other side. Appointments already under way are left for the provider to close.
+     *
+     * @return how many were cancelled
+     */
+    @Transactional
+    public int cancelUpcomingFor(User account, CurrentUser admin) {
+        if (!admin.isAdmin()) {
+            throw new AccessDeniedException("Admin role required");
+        }
+        UUID providerId = providers.findByUserId(account.getId()).map(ProviderProfile::getId).orElse(null);
+        Instant now = clock.instant();
+        List<Appointment> upcoming = appointments.lockUpcoming(account.getId(), providerId, now);
+        for (Appointment appointment : upcoming) {
+            AppointmentStatus previous = appointment.moveTo(AppointmentStatus.CANCELLED, now);
+            audit(appointment, previous, AppointmentStatus.CANCELLED, admin, now);
+            notifier.cancelledForAccount(appointment, account.getId());
+        }
+        appointments.flush();
+        return upcoming.size();
     }
 
     private AppointmentResponse afterStart(CurrentUser caller, UUID id, AppointmentStatus target) {

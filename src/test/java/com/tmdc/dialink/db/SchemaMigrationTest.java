@@ -62,7 +62,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V12__token_version.sql",
                             "V13__phi_key_rotation.sql",
                             "V14__email_and_account_tokens.sql",
-                            "V15__appointment_reminders.sql");
+                            "V15__appointment_reminders.sql",
+                            "V16__account_status_audit.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
@@ -77,7 +78,7 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "users", "patient_profiles", "provider_profiles", "provider_schedules",
                     "appointments", "appointment_audit_log", "refresh_tokens", "idempotency_keys",
                     "account_invites", "rate_limit_counters", "mfa_credentials", "mfa_recovery_codes", "mfa_challenges",
-                    "account_tokens", "email_outbox");
+                    "account_tokens", "email_outbox", "account_status_audit_log");
         }
 
         @Test
@@ -115,7 +116,9 @@ class SchemaMigrationTest extends IntegrationTestBase {
                     "mfa_credentials.user_id -> users",
                     "mfa_recovery_codes.user_id -> users",
                     "mfa_challenges.user_id -> users",
-                    "account_tokens.user_id -> users");
+                    "account_tokens.user_id -> users",
+                    "account_status_audit_log.user_id -> users",
+                    "account_status_audit_log.changed_by -> users");
         }
 
         @Test
