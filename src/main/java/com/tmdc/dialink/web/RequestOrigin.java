@@ -1,6 +1,5 @@
-package com.tmdc.dialink.appointment;
+package com.tmdc.dialink.web;
 
-import com.tmdc.dialink.web.RequestIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -11,15 +10,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Where a change came from, for the audit log: the request id and the client IP. Behind the
+ * Where a change came from, for the audit logs: the request id and the client IP. Behind the
  * deployed proxy the IP comes from X-Forwarded-For ({@code forward-headers-strategy}).
  * Outside a request both are null.
  */
-record RequestOrigin(String requestId, InetAddress ipAddress) {
+public record RequestOrigin(String requestId, InetAddress ipAddress) {
 
     private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
 
-    static RequestOrigin current() {
+    public static RequestOrigin current() {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
             return new RequestOrigin(null, null);
         }

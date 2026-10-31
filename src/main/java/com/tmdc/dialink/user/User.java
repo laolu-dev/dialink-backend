@@ -180,6 +180,17 @@ public class User {
         this.updatedAt = now;
     }
 
+    /**
+     * An admin's status change (AccountStatusService checks which moves are allowed). Every
+     * status but ACTIVE stops the account's tokens at once (AccountStillValid).
+     */
+    public UserStatus changeStatus(UserStatus next, Instant now) {
+        UserStatus previous = status;
+        this.status = next;
+        this.updatedAt = now;
+        return previous;
+    }
+
     public boolean canAuthenticate() {
         return status == UserStatus.ACTIVE && deletedAt == null;
     }

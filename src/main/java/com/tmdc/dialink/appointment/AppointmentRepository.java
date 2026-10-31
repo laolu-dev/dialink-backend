@@ -60,6 +60,18 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
 
     Page<Appointment> findAllByPatientIdAndDeletedAtIsNull(UUID patientId, Pageable pageable);
 
+    /** Active appointments of a patient or a provider profile that have not started, locked for cancelling. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select a from Appointment a
+            where (a.patientId = :patientId or a.providerId = :providerId) and a.deletedAt is null
+              and a.startTime > :now
+              and a.status in (com.tmdc.dialink.appointment.AppointmentStatus.REQUESTED,
+                               com.tmdc.dialink.appointment.AppointmentStatus.CONFIRMED)
+            order by a.startTime, a.id""")
+    List<Appointment> lockUpcoming(@Param("patientId") UUID patientId, @Param("providerId") UUID providerId,
+                                   @Param("now") Instant now);
+
     Page<Appointment> findAllByProviderIdAndDeletedAtIsNull(UUID providerId, Pageable pageable);
 
     /**
