@@ -59,7 +59,9 @@ import java.util.stream.Collectors;
  * inserts from waiting on each other inside the constraint check and deadlocking (which
  * PostgreSQL would resolve by failing one of them with an error instead of a clean 409).
  * <p>
- * Every status change writes an audit row in the same transaction as the change.
+ * Every status change writes an audit row in the same transaction as the change, and the
+ * other side is emailed about requests, confirmations and cancellations
+ * ({@link AppointmentNotifier}).
  */
 @Service
 public class AppointmentService {
@@ -75,11 +77,13 @@ public class AppointmentService {
     private final UserRepository users;
     private final IdempotencyService idempotency;
     private final JsonMapper json;
+    private final AppointmentNotifier notifier;
     private final Clock clock;
 
     public AppointmentService(AppointmentRepository appointments, AppointmentAuditRepository audits,
                               ProviderProfileRepository providers, ProviderScheduleRepository schedules,
-                              UserRepository users, IdempotencyService idempotency, JsonMapper json, Clock clock) {
+                              UserRepository users, IdempotencyService idempotency, JsonMapper json,
+                              AppointmentNotifier notifier, Clock clock) {
         this.appointments = appointments;
         this.audits = audits;
         this.providers = providers;
@@ -87,6 +91,7 @@ public class AppointmentService {
         this.users = users;
         this.idempotency = idempotency;
         this.json = json;
+        this.notifier = notifier;
         this.clock = clock;
     }
 
@@ -113,6 +118,7 @@ public class AppointmentService {
 
         Appointment appointment = reserve(caller, patientId, request.providerId(), start, request.reason(), null,
                 clock.instant());
+        notifier.requested(appointment, caller, null);
 
         if (idempotencyKey != null) {
             idempotency.complete(caller.id(), idempotencyKey, canonicalRequest, HttpStatus.CREATED.value(),
@@ -150,6 +156,7 @@ public class AppointmentService {
         audit(old, previous, AppointmentStatus.CANCELLED, caller, now);
         Appointment replacement = reserve(caller, old.getPatientId(), old.getProviderId(), start, old.getReason(),
                 old.getId(), now);
+        notifier.requested(replacement, caller, old.getStartTime());
         return response(replacement);
     }
 
@@ -255,18 +262,30 @@ public class AppointmentService {
 
     // --- status changes --------------------------------------------------------------------
 
-    /** The appointment's provider or an admin. */
+    /**
+     * The appointment's provider or an admin. Confirming inside the reminder window counts as
+     * the reminder, so the patient does not get two emails at once.
+     */
     @Transactional
     public AppointmentResponse confirm(CurrentUser caller, UUID id) {
         Appointment appointment = lockVisible(caller, id);
         requireProviderOrAdmin(caller);
-        return change(appointment, AppointmentStatus.CONFIRMED, caller);
+        AppointmentResponse response = change(appointment, AppointmentStatus.CONFIRMED, caller);
+        notifier.confirmed(appointment);
+        Instant now = clock.instant();
+        if (appointment.getStartTime().isBefore(now.plus(AppointmentReminders.AHEAD))) {
+            appointment.markReminded(now);
+        }
+        return response;
     }
 
     /** Its patient, its provider or an admin, while REQUESTED or CONFIRMED. */
     @Transactional
     public AppointmentResponse cancel(CurrentUser caller, UUID id) {
-        return change(lockVisible(caller, id), AppointmentStatus.CANCELLED, caller);
+        Appointment appointment = lockVisible(caller, id);
+        AppointmentResponse response = change(appointment, AppointmentStatus.CANCELLED, caller);
+        notifier.cancelled(appointment, caller);
+        return response;
     }
 
     /** The appointment's provider or an admin, once it has started. */
@@ -303,6 +322,9 @@ public class AppointmentService {
         appointment.softDelete(now);
         appointments.saveAndFlush(appointment);
         audit(appointment, previous, appointment.getStatus(), caller, now);
+        if (!previous.isTerminal()) {
+            notifier.cancelled(appointment, caller);
+        }
     }
 
     private AppointmentResponse afterStart(CurrentUser caller, UUID id, AppointmentStatus target) {

@@ -61,7 +61,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V11__mfa.sql",
                             "V12__token_version.sql",
                             "V13__phi_key_rotation.sql",
-                            "V14__email_and_account_tokens.sql");
+                            "V14__email_and_account_tokens.sql",
+                            "V15__appointment_reminders.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
