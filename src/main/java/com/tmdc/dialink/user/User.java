@@ -63,6 +63,10 @@ public class User {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    /** When the person proved they own {@link #email}; null until then. Patients need it to book. */
+    @Column(name = "email_verified_at")
+    private Instant emailVerifiedAt;
+
     /**
      * Copied into every access token. Only the database changes it (UserRepository#endSessions),
      * never an entity save, so a stale entity cannot undo an increment.
@@ -70,16 +74,22 @@ public class User {
     @Column(name = "token_version", nullable = false, updatable = false)
     private int tokenVersion;
 
-    /** Public signup only ever creates patients (spec 6). */
+    /** Public signup only ever creates patients (spec 6); the address is not verified yet. */
     public static User newPatient(NewAccount account, String passwordHash, Instant now) {
-        return create(account.withRole(Role.PATIENT), passwordHash, now);
+        User user = create(account.withRole(Role.PATIENT), passwordHash, now);
+        user.emailVerifiedAt = null;
+        return user;
     }
 
-    /** Active account with a password; any role. Only reachable through {@link UserAccounts}. */
+    /**
+     * Active account with a password and a trusted address (the first-admin bootstrap); any
+     * role. Only reachable through {@link UserAccounts}.
+     */
     static User create(NewAccount account, String passwordHash, Instant now) {
         User user = blank(account, now);
         user.passwordHash = passwordHash;
         user.status = UserStatus.ACTIVE;
+        user.emailVerifiedAt = now;
         return user;
     }
 
@@ -104,14 +114,30 @@ public class User {
         return user;
     }
 
-    /** Accepting an invite: the person's own password, and the account becomes usable. */
+    /**
+     * Accepting an invite: the person's own password, and the account becomes usable. The
+     * link reached them at this address (or through the admin who vouched for it), so the
+     * address counts as verified.
+     */
     void activate(String passwordHash, Instant now) {
         if (status != UserStatus.INVITED) {
             throw new IllegalStateException("Only invited accounts can be activated");
         }
         this.passwordHash = passwordHash;
         this.status = UserStatus.ACTIVE;
+        markEmailVerified(now);
+    }
+
+    /** Opening a link sent to the address proves the person receives mail there. */
+    void markEmailVerified(Instant now) {
+        if (emailVerifiedAt == null) {
+            emailVerifiedAt = now;
+        }
         this.updatedAt = now;
+    }
+
+    public boolean isEmailVerified() {
+        return emailVerifiedAt != null;
     }
 
     /** Self-service or admin edit of contact details; a null argument leaves that field unchanged. */

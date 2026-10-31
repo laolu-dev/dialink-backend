@@ -1,6 +1,7 @@
 package com.tmdc.dialink.appointment;
 
 import com.tmdc.dialink.common.ProblemException;
+import org.springframework.http.HttpStatus;
 
 final class AppointmentProblems {
 
@@ -80,6 +81,11 @@ final class AppointmentProblems {
     static ProblemException patientRequired() {
         return ProblemException.unprocessable("patient-required", "Patient required",
                 "Admins must give the patientId of the patient they are booking for.");
+    }
+
+    static ProblemException emailNotVerified() {
+        return new ProblemException(HttpStatus.FORBIDDEN, "email-not-verified", "Email not verified",
+                "Confirm your email address before booking: open the link we emailed you, or ask for a new one.");
     }
 
     static ProblemException notAPatient() {

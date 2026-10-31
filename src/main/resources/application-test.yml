@@ -21,3 +21,7 @@ dialink:
     refresh-per-ip: 100000
     accept-invite-per-ip: 100000
     mfa-per-ip: 100000
+    verify-email-per-ip: 100000
+  # Messages are written to the test log and kept in email_outbox, where tests read them.
+  email:
+    provider: log

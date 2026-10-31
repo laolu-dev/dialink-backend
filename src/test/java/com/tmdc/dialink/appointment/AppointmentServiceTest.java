@@ -75,6 +75,7 @@ class AppointmentServiceTest {
         User account = mock(User.class);
         when(account.getRole()).thenReturn(Role.PATIENT);
         when(account.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(account.isEmailVerified()).thenReturn(true);
         when(users.findByIdAndDeletedAtIsNull(patient.id())).thenReturn(Optional.of(account));
     }
 

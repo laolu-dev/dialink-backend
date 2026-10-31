@@ -19,3 +19,7 @@ springdoc:
 dialink:
   mfa:
     issuer: "Dialink Local"
+  # Until SES is set up, email (links included) is written to the log instead of sent.
+  # Refused in prod. Set EMAIL_PROVIDER=smtp to send for real.
+  email:
+    provider: ${EMAIL_PROVIDER:log}

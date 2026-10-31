@@ -12,7 +12,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | :--- | :--- | :--- |
 | Health information (PHI): date of birth, address, emergency contact, appointment reasons | `patient_profiles`, `appointments.reason` | AES-256-GCM at the application layer, per-value nonce, key version byte; ciphertext in the database and in backups |
 | Who sees whom: appointments, provider–patient relationships | `appointments`, `appointment_audit_log` | Service-layer ownership checks, PostgreSQL row-level security, 404 for other people's records |
-| Credentials: passwords, MFA secrets, recovery codes | `users`, `mfa_*` | Argon2id passwords; MFA secrets encrypted like PHI; recovery codes, refresh tokens, invite and MFA challenge tokens stored only as SHA-256 |
+| Credentials: passwords, MFA secrets, recovery codes, emailed links | `users`, `mfa_*`, `account_tokens`, `email_outbox` | Argon2id passwords; MFA secrets encrypted like PHI; recovery codes, refresh tokens, invite, email-link and MFA challenge tokens stored only as SHA-256; queued email bodies (which hold links) encrypted like PHI and deleted a day after sending |
 | Sessions | access and refresh tokens | 15-minute JWTs checked against the account on every request; rotating 14-day refresh tokens with reuse detection |
 | Keys | `JWT_SECRET`, `PHI_ENCRYPTION_KEY`, database passwords | Environment variables in Vercel and GitHub environment secrets (limited to the deploy branch); never in the repo, logs or chat |
 | The audit trail | `appointment_audit_log` | Append-only: the app role can only insert and read, and a trigger blocks changes for everyone |
@@ -30,7 +30,8 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Database leak or backup theft | Dump of the database | PHI and MFA secrets are ciphertext; secrets are hashes; the key is not in the database |
 | SQL injection, mass assignment | Crafted input | JPA with bound parameters only; DTOs with Bean Validation; unknown JSON fields rejected |
 | Browser attacks on the web apps | XSS, clickjacking, CSRF | API responses carry a deny-all CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`; refresh cookie only honoured with the `X-Dialink-Client: web` header; CORS allow-list of exact origins |
-| Information leaks | Stack traces, PHI in logs | RFC 7807 errors without internals; logs carry only request id, trace id and user id; PHI-bearing objects mask `toString` |
+| Information leaks | Stack traces, PHI in logs or email | RFC 7807 errors without internals; logs carry only request id, trace id and user id; PHI-bearing objects mask `toString`; emails never contain health information (no reason, no specialty, nothing from the patient profile) |
+| Fake or hijacked signups | Registering with someone else's address | Patients confirm their address by an emailed single-use link before they can book; links expire (48 hours) and only the newest works |
 | Double booking and replayed requests | Two patients, one slot; retried POSTs | Database exclusion constraints; `Idempotency-Key` with keyed request hashes |
 | Supply chain | Vulnerable dependency or base image | Trivy scans the repo and the built image, Semgrep SAST and secret detection on every pipeline; Dependabot alerts between pipelines; distroless non-root runtime image |
 | Traffic floods (DDoS) | Overwhelming the app | Absorbed at Vercel's edge; app-level rate limits on the costly auth endpoints |
@@ -40,7 +41,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 - **Internet → Vercel edge:** TLS terminates at Vercel, which redirects plain HTTP to HTTPS and sends HSTS; the app also sends HSTS on HTTPS requests. The app never serves PHI over plain HTTP.
 - **Vercel → app container:** the app trusts `X-Forwarded-*` from Vercel only in the `dev` and `prod` profiles (client IP for audit and rate limits).
 - **App → Neon:** TLS (`sslmode=require`), as the least-privileged `dialink_app` role. It is not the owner, not a superuser and cannot bypass RLS. Migrations run from CI as the owner, never from the app.
-- **Third parties receiving data:** none in production yet. Email (Amazon SES) and tracing export are off until chosen, and each needs a BAA before production (OPEN_QUESTIONS #6, #8, #22, #31).
+- **Third parties receiving data:** none in production yet. Email goes to Amazon SES once `EMAIL_PROVIDER=smtp` is set, and receives only names, addresses, times and links, never health information. SES and tracing export each need a BAA before production (OPEN_QUESTIONS #6, #8, #22, #31). `EMAIL_PROVIDER=log` writes links to the log, so the app refuses it in prod.
 
 ### Known gaps (see OPEN_QUESTIONS)
 

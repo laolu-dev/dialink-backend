@@ -97,7 +97,7 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
         LIST_SCHEDULES, ADD_SCHEDULE_TO_OWN_PROFILE,
         BOOK_APPOINTMENT, LIST_ALL_APPOINTMENTS, LIST_OWN_APPOINTMENTS, LIST_OTHER_PATIENTS_APPOINTMENTS,
         GET_APPOINTMENT, CONFIRM_APPOINTMENT, CANCEL_APPOINTMENT, DELETE_REQUESTED_APPOINTMENT,
-        RESCHEDULE_APPOINTMENT, PROVIDER_AVAILABILITY
+        RESCHEDULE_APPOINTMENT, PROVIDER_AVAILABILITY, RESEND_VERIFICATION
     }
 
     private Map<Caller, User> users;
@@ -157,7 +157,9 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                 row(Endpoint.CANCEL_APPOINTMENT,           401,      200,    200,     200),
                 row(Endpoint.DELETE_REQUESTED_APPOINTMENT, 401,      204,    403,     204),
                 row(Endpoint.RESCHEDULE_APPOINTMENT,       401,      201,    403,     201),
-                row(Endpoint.PROVIDER_AVAILABILITY,        401,      200,    200,     200)
+                row(Endpoint.PROVIDER_AVAILABILITY,        401,      200,    200,     200),
+                // every caller here already has a confirmed address
+                row(Endpoint.RESEND_VERIFICATION,          401,      409,    409,     409)
         ).flatMap(s -> s);
     }
 
@@ -216,6 +218,7 @@ class AuthorizationMatrixTest extends IntegrationTestBase {
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsString(Map.of("startTime", slot(12, 0).toString())));
             case PROVIDER_AVAILABILITY -> get("/api/v1/providers/{id}/availability", providerProfile.id());
+            case RESEND_VERIFICATION -> post("/api/v1/auth/verify-email/resend");
         };
         if (caller != Caller.ANONYMOUS) {
             request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokens.issue(users.get(caller)));

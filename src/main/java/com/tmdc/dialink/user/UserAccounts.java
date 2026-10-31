@@ -26,11 +26,18 @@ public class UserAccounts {
         this.clock = clock;
     }
 
-    /** An active account with a password: public signup and the first-admin bootstrap. */
+    /** An active account with a password and a trusted address: the first-admin bootstrap. */
     @Transactional
     public User create(NewAccount account, String rawPassword) {
         NewAccount normalized = normalize(account);
         return save(User.create(normalized, passwordEncoder.encode(rawPassword), clock.instant()));
+    }
+
+    /** Public signup: always a patient, whose address must still be verified (EmailVerificationService). */
+    @Transactional
+    public User signUp(NewAccount account, String rawPassword) {
+        NewAccount normalized = normalize(account);
+        return save(User.newPatient(normalized, passwordEncoder.encode(rawPassword), clock.instant()));
     }
 
     /** An account with no password yet, for an admin invite. See {@link InviteService}. */

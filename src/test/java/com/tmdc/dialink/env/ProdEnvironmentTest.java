@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,6 +16,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Production never serves API docs, to anonymous or authenticated callers. */
 @ActiveProfiles("prod")
+// The test profile's EMAIL_PROVIDER=log is refused in prod (MailTransportsTest); prod defaults to none.
+@TestPropertySource(properties = "dialink.email.provider=none")
 @AutoConfigureMockMvc
 class ProdEnvironmentTest extends IntegrationTestBase {
 

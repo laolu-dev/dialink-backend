@@ -39,7 +39,8 @@ public class PhiReencryption {
             new EncryptedColumn("patient_profiles", "id", "address_encrypted"),
             new EncryptedColumn("patient_profiles", "id", "emergency_contact"),
             new EncryptedColumn("appointments", "id", "reason"),
-            new EncryptedColumn("mfa_credentials", "user_id", "secret"));
+            new EncryptedColumn("mfa_credentials", "user_id", "secret"),
+            new EncryptedColumn("email_outbox", "id", "body"));
 
     record EncryptedColumn(String table, String idColumn, String column) {
     }

@@ -11,6 +11,7 @@ import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.mfa.InvalidMfaException;
 import com.tmdc.dialink.mfa.MfaService;
 import com.tmdc.dialink.mfa.Totp;
+import com.tmdc.dialink.user.EmailVerificationService;
 import com.tmdc.dialink.user.InviteService;
 import com.tmdc.dialink.user.NewAccount;
 import com.tmdc.dialink.user.Role;
@@ -36,6 +37,7 @@ public class AuthService {
     private final RefreshTokenService refreshTokens;
     private final InviteService invites;
     private final MfaService mfa;
+    private final EmailVerificationService verification;
 
     /**
      * Hash compared against when the email is unknown, so unknown-email and wrong-password
@@ -45,7 +47,7 @@ public class AuthService {
 
     public AuthService(UserRepository users, UserAccounts accounts, PasswordEncoder passwordEncoder,
                        AccessTokenService accessTokens, RefreshTokenService refreshTokens, InviteService invites,
-                       MfaService mfa) {
+                       MfaService mfa, EmailVerificationService verification) {
         this.users = users;
         this.accounts = accounts;
         this.passwordEncoder = passwordEncoder;
@@ -53,18 +55,20 @@ public class AuthService {
         this.refreshTokens = refreshTokens;
         this.invites = invites;
         this.mfa = mfa;
+        this.verification = verification;
         byte[] random = new byte[24];
         new SecureRandom().nextBytes(random);
         this.dummyHash = passwordEncoder.encode(Base64.getEncoder().encodeToString(random));
     }
 
-    /** Public signup only ever creates patients (spec 6). */
+    /** Public signup only ever creates patients (spec 6), and emails them a link to confirm their address. */
     @Transactional
     public UserResponse signup(SignupRequest request) {
-        User user = accounts.create(new NewAccount(request.email(), request.firstName(), request.lastName(),
+        User user = accounts.signUp(new NewAccount(request.email(), request.firstName(), request.lastName(),
                 request.phone(), Role.PATIENT), request.password());
+        verification.send(user);
         return new UserResponse(user.getId(), user.getEmail(), user.getFirstName(), user.getLastName(),
-                user.getRole(), user.getCreatedAt());
+                user.getRole(), user.isEmailVerified(), user.getCreatedAt());
     }
 
     /** Tokens for a patient, or the next MFA step for a provider or admin. Exactly one is set. */
