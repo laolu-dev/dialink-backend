@@ -9,6 +9,9 @@ Welcome to the backend repository for Dialink. This application provides the API
 - RESTful API for user registration and account management
 - Secure authentication and authorization using JWT
 - Appointment booking and lifecycle management for patients and healthcare providers
+- Email verification, password reset, and email notifications and reminders for appointments
+- Provider search by specialty and name
+- Admin account management: invites, suspension and deactivation, with audit trails
 - Database persistence for user and appointment records
 - Validation and business logic for healthcare appointment data
 - API documentation through Swagger/OpenAPI
@@ -209,7 +212,8 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `GET` | `/api/v1/users/{id}/status-history` | admin: who changed the account's status, and when | live |
 | `GET` | `/api/v1/users/{id}/patient-profile` | the patient themselves, a provider they have an appointment with (not cancelled), admin | live |
 | `PUT` | `/api/v1/users/{id}/patient-profile` | the patient themselves, admin (201 on creation, then 200) | live |
-| `GET` | `/api/v1/providers` | any signed-in user (bookable providers only) | live |
+| `GET` | `/api/v1/providers` | any signed-in user (bookable providers only); optional `specialty` and `name` filters | live |
+| `GET` | `/api/v1/providers/specialties` | any signed-in user: the specialties of bookable providers | live |
 | `GET` | `/api/v1/providers/{id}` | any signed-in user; license and NPI shown to admin and the provider only | live |
 | `POST` | `/api/v1/providers` | admin (attaches a profile to a PROVIDER account) | live |
 | `PUT` | `/api/v1/providers/{id}` | admin | live |
@@ -222,6 +226,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `GET` | `/api/v1/appointments` | admin | live |
 | `GET` | `/api/v1/appointments/user/{userId}` | yourself (a patient's bookings, or a provider's appointments); admin: anyone | live |
 | `GET` | `/api/v1/appointments/{id}` | its patient, its provider, admin | live |
+| `GET` | `/api/v1/appointments/{id}/audit` | admin: every status change, with who, when, request id and IP | live |
 | `PATCH` | `/api/v1/appointments/{id}/confirm` | its provider, admin | live |
 | `PATCH` | `/api/v1/appointments/{id}/cancel` | its patient, its provider, admin | live |
 | `PATCH` | `/api/v1/appointments/{id}/complete` | its provider, admin (once started) | live |
@@ -237,13 +242,14 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 
 - **Booking:** `POST /api/v1/appointments` with `{ "providerId", "startTime", "reason"? }` (admins add `"patientId"`). `startTime` is ISO-8601 with an offset and must be a slot on the provider's schedule: inside a window for that weekday, in the provider's `timeZone`, on the grid (window start plus whole slots). The end time is the start plus the window's `slotMinutes`. The reason is encrypted at rest. Errors: `422` for a start in the past (`start-in-past`), off the schedule (`outside-schedule`) or an unknown provider; `409 slot-unavailable` if the slot is taken.
 - **Limits:** a slot must start at least **2 hours** and at most **90 days** ahead (`422 too-soon`, `too-far-ahead`). A patient may hold **5** upcoming appointments (requested or confirmed), at most **2** with one provider (`409 booking-limit`, `provider-booking-limit`); admins booking for a patient are exempt from these two counts. A patient can never hold two overlapping appointments, even with different providers (`409 patient-overlap`, enforced by the database).
+- **Finding a provider:** `GET /api/v1/providers?specialty=cardio&name=okafor` filters bookable providers; each filter matches anywhere in the specialty or the full name, ignoring case (`%` and `_` are taken literally). `GET /api/v1/providers/specialties` lists the specialties for a filter menu.
 - **Free slots:** `GET /api/v1/providers/{id}/availability?from=2026-11-02&to=2026-11-08` lists the slots that can be booked right now (paginated, earliest first). Dates are in the provider's time zone and default to today; taken slots are left out without saying who holds them.
 - **Rescheduling:** `PATCH /api/v1/appointments/{id}/reschedule` with `{ "startTime" }` moves the appointment to another free slot with the same provider, before it starts. The old appointment is cancelled and a new `REQUESTED` one (with `rescheduledFrom` set) is booked in one step: if the new slot is taken or any rule refuses it, nothing changes. Returns `201` with the new appointment; the provider confirms the new time. To change provider, cancel and book again.
 - **No double booking:** a database exclusion constraint lets only one active (`REQUESTED` or `CONFIRMED`) appointment hold a provider's time. Twenty simultaneous bookings of one slot produce one `201` and nineteen `409`s (`AppointmentConcurrencyTest`, run 20 times per build).
 - **Retries:** send `Idempotency-Key: <uuid>` on `POST /api/v1/appointments`. Repeating the same request with the same key within 24 hours returns the original appointment with `201` and `Idempotent-Replayed: true` instead of booking twice. The same key with a different request is `422 idempotency-key-reused`. A request that failed stores nothing, so it can simply be retried.
 - **Lifecycle:** `REQUESTED → CONFIRMED → COMPLETED`, `REQUESTED → CANCELLED`, `CONFIRMED → CANCELLED`, `CONFIRMED → NO_SHOW`. Anything else is `409 invalid-transition`. Completed and no-show need the start time to have passed. `DELETE` hides the appointment and cancels it if still active; patients may only delete a `REQUESTED` one (cancel a confirmed one instead).
 - **Notifications (email):** the provider is told of a new request or a moved one; the patient is told when it is confirmed, and when an admin books or moves it for them; a cancellation (or a delete of an active appointment) is told to whoever did not do it. Each confirmed patient gets a reminder **24 hours** before the start (once; confirming inside those 24 hours counts as the reminder). Emails carry names and the time in the provider's time zone only, never the reason or the specialty.
-- **Audit:** every status change, and every delete, writes a row to `appointment_audit_log` (old and new status, who, when, request id, client IP) in the same transaction. The table is append-only in the database.
+- **Audit:** every status change, and every delete, writes a row to `appointment_audit_log` (old and new status, who, when, request id, client IP) in the same transaction. The table is append-only in the database. Admins read it with `GET /api/v1/appointments/{id}/audit`.
 - Lists are newest start time first and leave out deleted appointments.
 
 ### Authentication

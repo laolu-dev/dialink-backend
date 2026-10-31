@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -37,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -58,13 +60,23 @@ public class ProviderController {
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
-    @Operation(summary = "List bookable providers", description = "Any signed-in user. License, NPI and account id are only shown to admins and the provider themselves.")
+    @Operation(summary = "List or search bookable providers", description = "Any signed-in user. Optional filters, each matching anywhere and ignoring case: specialty, and name (first or last name). License, NPI and account id are only shown to admins and the provider themselves.")
     @ApiResponse(responseCode = "200", description = "A page of providers")
-    @ApiResponse(responseCode = "400", description = "Invalid page or size", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "400", description = "Invalid page or size, or a filter over 100 characters", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     public PageResponse<ProviderResponse> list(@AuthenticationPrincipal Jwt jwt,
+                                               @RequestParam(required = false) @Size(max = 100) String specialty,
+                                               @RequestParam(required = false) @Size(max = 100) String name,
                                                @RequestParam(defaultValue = "0") @Min(0) int page,
                                                @RequestParam(defaultValue = PageResponse.DEFAULT_SIZE) @Min(1) @Max(PageResponse.MAX_SIZE) int size) {
-        return providers.list(CurrentUser.from(jwt), page, size);
+        return providers.list(CurrentUser.from(jwt), specialty, name, page, size);
+    }
+
+    @GetMapping("/specialties")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Specialties of bookable providers", description = "Any signed-in user. Distinct values, sorted, for a filter list.")
+    @ApiResponse(responseCode = "200", description = "The specialties")
+    public List<String> specialties() {
+        return providers.specialties();
     }
 
     @GetMapping("/{id}")

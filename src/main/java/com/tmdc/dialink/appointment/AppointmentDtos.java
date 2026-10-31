@@ -12,6 +12,11 @@ import java.util.UUID;
 /** Appointment payloads. The reason is PHI, so toString is masked wherever it appears. */
 public final class AppointmentDtos {
 
+    /** One status change of an appointment, for admins (append-only appointment_audit_log). */
+    public record AuditEntry(AppointmentStatus oldStatus, AppointmentStatus newStatus, UUID changedBy,
+                             Instant changedAt, String requestId, String ipAddress) {
+    }
+
     private AppointmentDtos() {
     }
 
