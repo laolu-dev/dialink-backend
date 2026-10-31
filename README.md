@@ -154,6 +154,9 @@ The public auth endpoints are limited per minute, counted in the database so the
 | `POST /auth/accept-invite` | 10 per IP |
 | `POST /auth/verify-email` | 10 per IP |
 | `POST /auth/verify-email/resend` | 3 per account |
+| `POST /auth/forgot-password` | 5 per IP, and 3 per email address |
+| `POST /auth/reset-password` | 10 per IP |
+| `POST /auth/change-password` | 5 per account |
 
 Per-IP limits are higher than the per-account one because mobile carriers share one IP between many users. Values are `dialink.rate-limits.*` (`RateLimitProperties`).
 
@@ -187,6 +190,9 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
 | `POST` | `/api/v1/auth/verify-email` | public (token from the signup email): confirms the address | live |
 | `POST` | `/api/v1/auth/verify-email/resend` | any signed-in user whose address is not confirmed | live |
+| `POST` | `/api/v1/auth/forgot-password` | public: emails a reset link (always `202`) | live |
+| `POST` | `/api/v1/auth/reset-password` | public (token from the reset email) | live |
+| `POST` | `/api/v1/auth/change-password` | any signed-in user, with the current password | live |
 | `POST` | `/api/v1/auth/mfa/enroll` | public (MFA token from login): start authenticator setup | live |
 | `POST` | `/api/v1/auth/mfa/confirm` | public (MFA token): finish setup and sign in | live |
 | `POST` | `/api/v1/auth/mfa/verify` | public (MFA token): authenticator or recovery code, sign in | live |
@@ -243,8 +249,11 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 2. `POST /api/v1/auth/login` returns:
    - `accessToken`: a JWT valid for 15 minutes. Send it as `Authorization: Bearer <token>`.
    - `refreshToken`: an opaque token valid for 14 days.
-3. `POST /api/v1/auth/refresh` with `{ "refreshToken" }` returns a **new** pair, and the old refresh token stops working. Presenting an already-used refresh token is treated as theft and signs the user out everywhere.
+3. `POST /api/v1/auth/refresh` with `{ "refreshToken" }` returns a **new** pair, and the old refresh token stops working. Presenting an already-rotated refresh token is treated as theft and signs the user out everywhere. A token that was ended by signing out, a password change or an MFA reset is simply refused.
 4. `POST /api/v1/auth/logout` with `{ "refreshToken" }` ends that session. `POST /api/v1/auth/logout-all` (authenticated) ends every session.
+5. **Forgotten password:** `POST /api/v1/auth/forgot-password` with `{ "email" }` always answers `202`, so it never reveals whether an account exists. An active account gets a link (`<PATIENT_LINK_BASE_URL or WEB_BASE_URL>/reset-password#token=…`, single use, valid **30 minutes**, only the newest works). `POST /api/v1/auth/reset-password` with `{ "token", "password" }` sets the new password, confirms the address and ends every session. Providers and admins still enter their authenticator code at the next sign-in.
+6. **Changing the password:** `POST /api/v1/auth/change-password` (authenticated) with `{ "currentPassword", "newPassword" }` ends every session, including this one, and returns a new token pair for this device (web clients get the cookie). A wrong current password is `400 wrong-password`.
+7. Both send a "your password was changed" email.
 
 **MFA for providers and admins (required).** For them, `login` returns no tokens but `{ "mfaRequired": "ENROLL" | "VERIFY", "mfaToken", "expiresIn" }` (10 minutes):
 

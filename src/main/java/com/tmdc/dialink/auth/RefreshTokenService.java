@@ -60,6 +60,12 @@ public class RefreshTokenService {
         RefreshToken current = repository.findForUpdateByHash(hash(raw))
                 .orElseThrow(InvalidRefreshTokenException::new);
 
+        // Only a token that was already rotated proves a copy is in someone else's hands. One
+        // revoked by signing out, a password change or an MFA reset is simply dead: ending every
+        // session for it would sign the person out of the session they just started.
+        if (current.isRevoked() && current.getReplacedBy() == null) {
+            throw new InvalidRefreshTokenException();
+        }
         if (current.isRevoked()) {
             int revoked = endAllSessions(current.getUserId(), now);
             log.warn("Refresh token reuse detected; revoked {} active session(s) for user {}",

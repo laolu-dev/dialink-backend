@@ -59,6 +59,34 @@ public final class AuthDtos {
         }
     }
 
+    public record ForgotPasswordRequest(@NotBlank @Size(max = 320) String email) {
+        @Override
+        public String toString() {
+            return "ForgotPasswordRequest[***]";
+        }
+    }
+
+    /** The token from the reset link, and the new password. */
+    public record ResetPasswordRequest(
+            @NotBlank @Size(max = 128) String token,
+            @NotBlank @Size(min = 12, max = 128) @Schema(minLength = 12, maxLength = 128) String password
+    ) {
+        @Override
+        public String toString() {
+            return "ResetPasswordRequest[***]";
+        }
+    }
+
+    public record ChangePasswordRequest(
+            @NotBlank @Size(max = 128) String currentPassword,
+            @NotBlank @Size(min = 12, max = 128) @Schema(minLength = 12, maxLength = 128) String newPassword
+    ) {
+        @Override
+        public String toString() {
+            return "ChangePasswordRequest[***]";
+        }
+    }
+
     /** The token from a verification link. */
     public record VerifyEmailRequest(@NotBlank @Size(max = 128) String token) {
         @Override

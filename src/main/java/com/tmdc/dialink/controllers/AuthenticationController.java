@@ -1,6 +1,9 @@
 package com.tmdc.dialink.controllers;
 
 import com.tmdc.dialink.auth.AuthDtos.AcceptInviteRequest;
+import com.tmdc.dialink.auth.AuthDtos.ChangePasswordRequest;
+import com.tmdc.dialink.auth.AuthDtos.ForgotPasswordRequest;
+import com.tmdc.dialink.auth.AuthDtos.ResetPasswordRequest;
 import com.tmdc.dialink.auth.AuthDtos.LoginRequest;
 import com.tmdc.dialink.auth.AuthDtos.MfaChallengeResponse;
 import com.tmdc.dialink.auth.AuthDtos.MfaCodeRequest;
@@ -17,6 +20,7 @@ import com.tmdc.dialink.auth.AuthDtos.VerifyEmailRequest;
 import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
 import com.tmdc.dialink.auth.AuthService.LoginOutcome;
+import com.tmdc.dialink.auth.PasswordService;
 import com.tmdc.dialink.mfa.MfaService;
 import com.tmdc.dialink.security.CurrentUser;
 import com.tmdc.dialink.auth.RefreshCookie;
@@ -61,13 +65,15 @@ public class AuthenticationController {
     private final RateLimiter rateLimiter;
     private final MfaService mfaService;
     private final EmailVerificationService verification;
+    private final PasswordService passwords;
 
     public AuthenticationController(AuthService authService, RateLimiter rateLimiter, MfaService mfaService,
-                                    EmailVerificationService verification) {
+                                    EmailVerificationService verification, PasswordService passwords) {
         this.authService = authService;
         this.rateLimiter = rateLimiter;
         this.mfaService = mfaService;
         this.verification = verification;
+        this.passwords = passwords;
     }
 
     @PostMapping("/signup")
@@ -106,6 +112,46 @@ public class AuthenticationController {
         rateLimiter.check(Limit.EMAIL_LINK_ACCOUNT, caller.id().toString());
         verification.resend(caller);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/forgot-password")
+    @Operation(summary = "Email a password reset link", description = "Public. Always 202, whether or not the address belongs to an account, so accounts cannot be discovered. The link is single use and valid 30 minutes; only the newest one works.")
+    @ApiResponse(responseCode = "202", description = "If the address belongs to an active account, a link was emailed")
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.FORGOT_PASSWORD_IP, servletRequest.getRemoteAddr());
+        rateLimiter.check(Limit.EMAIL_LINK_ACCOUNT, request.email());
+        passwords.requestReset(request.email());
+        return ResponseEntity.accepted().build();
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "Choose a new password with a reset link", description = "Public; the token from the reset email is the credential. Ends every session of the account and emails a notice. Providers and admins still need their authenticator at the next sign-in.")
+    @ApiResponse(responseCode = "204", description = "Password changed; sign in again")
+    @ApiResponse(responseCode = "400", description = "Invalid, expired or used link, or the password does not meet the policy", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest request, HttpServletRequest servletRequest) {
+        rateLimiter.check(Limit.RESET_PASSWORD_IP, servletRequest.getRemoteAddr());
+        passwords.reset(request.token(), request.password());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/change-password")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Change your password", description = "Needs the current password. Ends every session, including this one, and returns a new token pair for this device (web clients, X-Dialink-Client: web, get the refresh cookie). Emails a notice.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @Parameter(name = RefreshCookie.CLIENT_HEADER, in = ParameterIn.HEADER, description = "\"web\" for browser clients", required = false)
+    @ApiResponse(responseCode = "200", description = "Password changed; new tokens for this device")
+    @ApiResponse(responseCode = "400", description = "Wrong current password, or the new one does not meet the policy", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "429", description = RATE_LIMITED, content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<TokenResponse> changePassword(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ChangePasswordRequest request,
+                                                        @RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
+                                                        @RequestHeader(value = RefreshCookie.CLIENT_HEADER, required = false) String client) {
+        CurrentUser caller = CurrentUser.from(jwt);
+        rateLimiter.check(Limit.CHANGE_PASSWORD_ACCOUNT, caller.id().toString());
+        return tokens(passwords.change(caller, request.currentPassword(), request.newPassword(), deviceInfo(userAgent)),
+                RefreshCookie.isWebClient(client));
     }
 
     @PostMapping("/accept-invite")

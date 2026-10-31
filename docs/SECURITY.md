@@ -22,7 +22,8 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 | Threat | Example | Controls |
 | :--- | :--- | :--- |
 | Password guessing and credential stuffing | Bots trying leaked passwords | Rate limits (5 sign-ins per minute per account, 20 per IP), identical errors and timing for unknown email and wrong password, MFA required for providers and admins |
-| Stolen session | Token taken from a device or browser | Short access tokens; web refresh token in an `HttpOnly; Secure; SameSite=Strict` cookie; refresh reuse ends every session; sign out everywhere and MFA reset end access tokens at once (token version) |
+| Stolen session | Token taken from a device or browser | Short access tokens; web refresh token in an `HttpOnly; Secure; SameSite=Strict` cookie; reuse of a rotated refresh token ends every session; sign out everywhere, MFA reset and every password change or reset end access tokens at once (token version) |
+| Account takeover through password reset | Guessing reset links, discovering accounts | Reset links are 256-bit, single use, valid 30 minutes and stored only as hashes; `forgot-password` always answers `202`; rate limits per IP and per address; every password change is announced by email |
 | Patient reading another patient's data (IDOR) | Changing an id in the URL | Ownership in the service layer and RLS in the database; unknown and other people's ids give the same 404 |
 | A provider exceeding their role | Reading patients they don't treat | Providers see only their own appointments, and a patient's profile only while they have an active appointment (service layer and RLS) |
 | Compromised or malicious admin | Bulk export, quiet edits | MFA required; admins cannot reset their own MFA; audit log of every appointment change with user, request id and IP; append-only audit table |

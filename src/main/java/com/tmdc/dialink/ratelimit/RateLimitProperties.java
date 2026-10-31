@@ -24,6 +24,9 @@ public record RateLimitProperties(
         @DefaultValue("10") @Min(1) int acceptInvitePerIp,
         @DefaultValue("20") @Min(1) int mfaPerIp,
         @DefaultValue("10") @Min(1) int verifyEmailPerIp,
-        @DefaultValue("3") @Min(1) int emailLinkPerAccount
+        @DefaultValue("3") @Min(1) int emailLinkPerAccount,
+        @DefaultValue("5") @Min(1) int forgotPasswordPerIp,
+        @DefaultValue("10") @Min(1) int resetPasswordPerIp,
+        @DefaultValue("5") @Min(1) int changePasswordPerAccount
 ) {
 }

@@ -39,14 +39,26 @@ class RefreshTokenServiceTest {
     }
 
     @Test
-    void reuseOfARevokedTokenRevokesAllSessions() {
+    void reuseOfARotatedTokenRevokesAllSessions() {
         UUID userId = UUID.randomUUID();
-        RefreshToken revoked = RefreshToken.create(userId, "h", NOW.plusSeconds(60), null, NOW);
-        revoked.revoke(NOW);
-        when(repository.findForUpdateByHash(RefreshTokenService.hash("raw"))).thenReturn(Optional.of(revoked));
+        RefreshToken rotated = RefreshToken.create(userId, "h", NOW.plusSeconds(60), null, NOW);
+        rotated.replaceWith(UUID.randomUUID(), NOW);
+        when(repository.findForUpdateByHash(RefreshTokenService.hash("raw"))).thenReturn(Optional.of(rotated));
 
         assertThatThrownBy(() -> service.rotate("raw", null)).isInstanceOf(InvalidRefreshTokenException.class);
         verify(repository).revokeAllForUser(userId, NOW);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void aTokenEndedBySigningOutIsRejectedWithoutEndingNewerSessions() {
+        UUID userId = UUID.randomUUID();
+        RefreshToken signedOut = RefreshToken.create(userId, "h", NOW.plusSeconds(60), null, NOW);
+        signedOut.revoke(NOW);
+        when(repository.findForUpdateByHash(RefreshTokenService.hash("raw"))).thenReturn(Optional.of(signedOut));
+
+        assertThatThrownBy(() -> service.rotate("raw", null)).isInstanceOf(InvalidRefreshTokenException.class);
+        verify(repository, never()).revokeAllForUser(any(), any());
         verify(repository, never()).save(any());
     }
 

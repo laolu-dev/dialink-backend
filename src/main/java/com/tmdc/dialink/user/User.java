@@ -128,8 +128,20 @@ public class User {
         markEmailVerified(now);
     }
 
+    /**
+     * A new password chosen by the person: after a reset link (which also proves the address)
+     * or a change while signed in. The caller ends the account's sessions.
+     */
+    public void changePassword(String passwordHash, Instant now) {
+        if (!canAuthenticate()) {
+            throw new IllegalStateException("Only active accounts change their password");
+        }
+        this.passwordHash = passwordHash;
+        this.updatedAt = now;
+    }
+
     /** Opening a link sent to the address proves the person receives mail there. */
-    void markEmailVerified(Instant now) {
+    public void markEmailVerified(Instant now) {
         if (emailVerifiedAt == null) {
             emailVerifiedAt = now;
         }
