@@ -6,9 +6,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import java.util.List;
 
 /**
- * Google sign-in for patients (OPEN_QUESTIONS #37). {@code clientIds} are the OAuth client IDs
- * of the mobile apps (Android and iOS), from {@code GOOGLE_CLIENT_IDS}; an ID token must be
- * issued to one of them. With none set, Google sign-in is off.
+ * Google sign-in for patients (OPEN_QUESTIONS #37). {@code clientIds}, from
+ * {@code GOOGLE_CLIENT_IDS}, are the OAuth client IDs an ID token may be issued to: the Web
+ * client (Android tokens carry it, via {@code serverClientId}) and the iOS client. With none
+ * set, Google sign-in is off.
  */
 @ConfigurationProperties(prefix = "dialink.google")
 public record GoogleProperties(

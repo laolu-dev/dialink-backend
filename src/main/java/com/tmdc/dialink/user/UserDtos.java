@@ -28,12 +28,16 @@ public final class UserDtos {
                               Role role, UserStatus status, boolean mfaEnabled,
                               @Schema(description = "Whether the address is confirmed. Patients must confirm it before booking")
                               boolean emailVerified,
+                              @Schema(description = "Whether the account has a password. False for a patient who signed up with Google until they set one (forgot-password)")
+                              boolean passwordSet,
+                              @Schema(description = "Whether a Google account is linked (POST /auth/google signs in; DELETE /auth/google unlinks)")
+                              boolean googleLinked,
                               Instant createdAt) {
 
-        static UserDetails of(User user) {
+        static UserDetails of(User user, boolean googleLinked) {
             return new UserDetails(user.getId(), user.getEmail(), user.getFirstName(), user.getLastName(),
                     user.getPhone(), user.getRole(), user.getStatus(), user.isMfaEnabled(), user.isEmailVerified(),
-                    user.getCreatedAt());
+                    user.getPasswordHash() != null, googleLinked, user.getCreatedAt());
         }
 
         @Override

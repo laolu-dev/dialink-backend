@@ -77,7 +77,7 @@ It asks for the two Neon connection strings, the app-role password, the Vercel p
 | `CORS_ALLOWED_ORIGINS` | optional; comma-separated `https://` origins of the web apps if they call the API cross-origin (`npx vercel@62.1.0 env add CORS_ALLOWED_ORIGINS production`). A wildcard stops startup |
 | `WEB_BASE_URL` | optional; the web app's address once it exists, for invite links (add with `npx vercel@62.1.0 env add WEB_BASE_URL production`) |
 | `PATIENT_LINK_BASE_URL` | optional; where patients' email links open (the mobile app's universal-link domain). Defaults to `WEB_BASE_URL` |
-| `GOOGLE_CLIENT_IDS` | optional; the mobile apps' Google OAuth client IDs (Android and iOS), comma-separated. Unset turns Google sign-in off. See *Google sign-in* below |
+| `GOOGLE_CLIENT_IDS` | optional; the Google OAuth **Web** and **iOS** client IDs, comma-separated (Android tokens carry the Web client ID). Unset turns Google sign-in off. See *Google sign-in* below |
 | `EMAIL_PROVIDER` | dev: leave unset, it defaults to `log` (emails, links included, appear in the Vercel runtime logs); prod: `smtp`. See *Email (Amazon SES)* below |
 | `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | with `smtp` only |
 
@@ -126,10 +126,11 @@ Emails are queued in `email_outbox` in the same transaction as the change they r
 The mobile app signs in with Google on the device and sends the ID token to `POST /api/v1/auth/google`; the API checks it against Google's public keys and the client IDs below. No client secret is needed, and nothing is sent to Google.
 
 1. In the Google Cloud console, create (or pick) a project and set up the **OAuth consent screen** (app name, support email, the `openid`, `email` and `profile` scopes).
-2. **APIs & Services → Credentials → Create credentials → OAuth client ID**, once per app:
-   - **Android:** the package name and the SHA-1 fingerprint of the signing certificate (debug and release builds need their own client).
-   - **iOS:** the bundle ID.
-3. Set `GOOGLE_CLIENT_IDS` on the Vercel project to those client IDs, comma-separated (client IDs are not secrets). Redeploy. Use separate clients for dev and prod.
+2. **APIs & Services → Credentials → Create credentials → OAuth client ID**, three times:
+   - **Web application** (no redirect URIs needed). The Android app passes this ID as `serverClientId`, and Android ID tokens carry it as their audience. A future web app uses it too.
+   - **Android:** the package name and the SHA-1 fingerprint of each signing certificate (debug, release, Play App Signing). This only registers the app; its ID never appears in a token.
+   - **iOS:** the bundle ID. iOS ID tokens carry this ID as their audience.
+3. Set `GOOGLE_CLIENT_IDS` on the Vercel project to the **Web** and **iOS** client IDs, comma-separated (client IDs are not secrets). Redeploy. Use separate clients for dev and prod.
 
 Without `GOOGLE_CLIENT_IDS` the endpoint answers `404 google-sign-in-disabled`.
 

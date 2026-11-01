@@ -22,6 +22,7 @@ import com.tmdc.dialink.auth.AuthProblems.InvalidRefreshTokenException;
 import com.tmdc.dialink.auth.AuthService;
 import com.tmdc.dialink.auth.AuthService.GoogleOutcome;
 import com.tmdc.dialink.auth.AuthService.LoginOutcome;
+import com.tmdc.dialink.auth.GoogleLinks;
 import com.tmdc.dialink.auth.PasswordService;
 import com.tmdc.dialink.mfa.MfaService;
 import com.tmdc.dialink.security.CurrentUser;
@@ -46,6 +47,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -69,14 +71,17 @@ public class AuthenticationController {
     private final MfaService mfaService;
     private final EmailVerificationService verification;
     private final PasswordService passwords;
+    private final GoogleLinks googleLinks;
 
     public AuthenticationController(AuthService authService, RateLimiter rateLimiter, MfaService mfaService,
-                                    EmailVerificationService verification, PasswordService passwords) {
+                                    EmailVerificationService verification, PasswordService passwords,
+                                    GoogleLinks googleLinks) {
         this.authService = authService;
         this.rateLimiter = rateLimiter;
         this.mfaService = mfaService;
         this.verification = verification;
         this.passwords = passwords;
+        this.googleLinks = googleLinks;
     }
 
     @PostMapping("/signup")
@@ -208,6 +213,19 @@ public class AuthenticationController {
         rateLimiter.check(Limit.LOGIN_IP, servletRequest.getRemoteAddr());
         GoogleOutcome outcome = authService.googleSignIn(request.idToken(), deviceInfo(userAgent));
         return tokens(outcome.tokens(), RefreshCookie.isWebClient(client), outcome.created() ? HttpStatus.CREATED : HttpStatus.OK);
+    }
+
+    @DeleteMapping("/google")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Unlink Google from your account",
+            description = "Signed in. Google sign-in stops opening this account, and a notice is emailed. Refused while the account has no password, so it cannot be locked out: set one with forgot-password first. Signing in with Google again later links it again if the Google address matches.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponse(responseCode = "204", description = "Unlinked")
+    @ApiResponse(responseCode = "401", description = "Missing or invalid access token", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "409", description = "No Google account is linked (google-not-linked), or the account has no password (password-required)", content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
+    public ResponseEntity<Void> unlinkGoogle(@AuthenticationPrincipal Jwt jwt) {
+        googleLinks.unlink(CurrentUser.from(jwt));
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/mfa/enroll")

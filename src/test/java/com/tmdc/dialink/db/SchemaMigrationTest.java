@@ -64,7 +64,8 @@ class SchemaMigrationTest extends IntegrationTestBase {
                             "V14__email_and_account_tokens.sql",
                             "V15__appointment_reminders.sql",
                             "V16__account_status_audit.sql",
-                            "V17__google_sign_in.sql");
+                            "V17__google_sign_in.sql",
+                            "V18__unlink_google.sql");
             assertThat(flyway.info().pending()).isEmpty();
         }
 
