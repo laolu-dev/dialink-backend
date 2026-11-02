@@ -26,7 +26,7 @@ class UserServiceTest {
     private final UserAccounts accounts = mock(UserAccounts.class);
     private final InviteService invites = mock(InviteService.class);
     private final UserService service = new UserService(users, accounts, invites, (user, invite) -> false,
-            java.time.Clock.systemUTC());
+            mock(UserIdentityRepository.class), java.time.Clock.systemUTC());
 
     private final User patientB = User.newPatient(new NewAccount("b@example.com", "Test", "User", null, Role.PATIENT), "h", Instant.now());
 

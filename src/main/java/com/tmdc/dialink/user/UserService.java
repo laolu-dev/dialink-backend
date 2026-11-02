@@ -9,6 +9,7 @@ import com.tmdc.dialink.user.UserDtos.CreatedUser;
 import com.tmdc.dialink.user.UserDtos.InviteDetails;
 import com.tmdc.dialink.user.UserDtos.UpdateUserRequest;
 import com.tmdc.dialink.user.UserDtos.UserDetails;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -30,14 +32,16 @@ public class UserService {
     private final UserAccounts accounts;
     private final InviteService invites;
     private final InviteDelivery delivery;
+    private final UserIdentityRepository identities;
     private final Clock clock;
 
     public UserService(UserRepository users, UserAccounts accounts, InviteService invites, InviteDelivery delivery,
-                       Clock clock) {
+                       UserIdentityRepository identities, Clock clock) {
         this.users = users;
         this.accounts = accounts;
         this.invites = invites;
         this.delivery = delivery;
+        this.identities = identities;
         this.clock = clock;
     }
 
@@ -46,19 +50,22 @@ public class UserService {
         requireAdmin(caller);
         PageRequest request = PageRequest.of(page, Math.min(size, PageResponse.MAX_SIZE),
                 Sort.by("createdAt", "id"));
-        return PageResponse.of(users.findAllByDeletedAtIsNull(request), UserDetails::of);
+        Page<User> found = users.findAllByDeletedAtIsNull(request);
+        Set<UUID> linked = found.isEmpty() ? Set.of()
+                : identities.linkedUserIds(UserIdentity.Provider.GOOGLE, found.map(User::getId).toList());
+        return PageResponse.of(found, user -> UserDetails.of(user, linked.contains(user.getId())));
     }
 
     @Transactional(readOnly = true)
     public UserDetails get(CurrentUser caller, UUID userId) {
-        return UserDetails.of(visible(caller, userId));
+        return details(visible(caller, userId));
     }
 
     @Transactional
     public UserDetails update(CurrentUser caller, UUID userId, UpdateUserRequest request) {
         User user = visible(caller, userId);
         user.updateDetails(strip(request.firstName()), strip(request.lastName()), request.phone(), clock.instant());
-        return UserDetails.of(users.saveAndFlush(user));
+        return details(users.saveAndFlush(user));
     }
 
     /** Creates the account without a password and issues its invite (OPEN_QUESTIONS #14). */
@@ -67,7 +74,11 @@ public class UserService {
         requireAdmin(caller);
         User user = accounts.createInvited(
                 new NewAccount(request.email(), request.firstName(), request.lastName(), request.phone(), request.role()));
-        return new CreatedUser(UserDetails.of(user), sendInvite(user, caller));
+        return new CreatedUser(UserDetails.of(user, false), sendInvite(user, caller));
+    }
+
+    private UserDetails details(User user) {
+        return UserDetails.of(user, identities.findByUserIdAndProvider(user.getId(), UserIdentity.Provider.GOOGLE).isPresent());
     }
 
     /** A new link for an account that has not accepted yet; the previous link stops working. */

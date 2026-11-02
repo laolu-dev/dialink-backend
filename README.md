@@ -104,7 +104,7 @@ All secrets and connection details are read from environment variables only. Not
 | `EMAIL_PROVIDER` | no | How email is sent (`docs/OPEN_QUESTIONS.md` #22). `none` (default): nothing is sent, and invite links are returned to the admin. `log`: each email, links included, is written to the app log instead of sent; for local and dev only (the app refuses to start with it in prod). `smtp`: sent through Amazon SES's SMTP interface (see `docs/DEPLOYMENT.md`) |
 | `EMAIL_FROM` | with `smtp` | Sender, e.g. `Dialink <no-reply@dialink.example>`; the domain must be verified in SES |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | with `smtp` | SES SMTP endpoint (`email-smtp.<region>.amazonaws.com`), port `587` (STARTTLS is required), and the SMTP credentials of an IAM user that may only send email |
-| `GOOGLE_CLIENT_IDS` | no | The mobile apps' Google OAuth client IDs (Android, iOS), comma-separated. Unset turns Google sign-in off (`docs/DEPLOYMENT.md`) |
+| `GOOGLE_CLIENT_IDS` | no | The Google OAuth **Web** and **iOS** client IDs, comma-separated (Android tokens carry the Web client ID). Unset turns Google sign-in off (`docs/DEPLOYMENT.md`) |
 | `PATIENT_LINK_BASE_URL` | no | Where patients' email links open, e.g. the mobile app's universal-link domain `https://app.example.com`. Verification links point at `<PATIENT_LINK_BASE_URL>/verify-email#token=…`. Defaults to `WEB_BASE_URL`; with neither, the email holds a code to type into the app |
 | `PORT` / `SERVER_PORT` | no | HTTP port, default `8080` (`PORT` is what Vercel sets) |
 | `SPRING_PROFILES_ACTIVE` | yes | Exactly one of `local`, `dev`, `prod`; the app refuses to start otherwise |
@@ -194,6 +194,7 @@ The application exposes a RESTful API for the mobile client. Swagger/OpenAPI doc
 | `POST` | `/api/v1/auth/logout-all` | any signed-in user | live |
 | `POST` | `/api/v1/auth/accept-invite` | public (invite token) | live |
 | `POST` | `/api/v1/auth/google` | public (Google ID token): patients sign in or sign up with Google | live |
+| `DELETE` | `/api/v1/auth/google` | any signed-in user: unlinks Google (refused without a password) | live |
 | `POST` | `/api/v1/auth/verify-email` | public (token from the signup email): confirms the address | live |
 | `POST` | `/api/v1/auth/verify-email/resend` | any signed-in user whose address is not confirmed | live |
 | `POST` | `/api/v1/auth/forgot-password` | public: emails a reset link (always `202`) | live |
@@ -271,6 +272,7 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 8. **Google sign-in (patients only):** the app signs in with Google on the device and sends `POST /api/v1/auth/google` with `{ "idToken" }`. The response is the same token pair as `login`: `201` when a new patient account was created, `200` otherwise.
    - A Google account used before always opens the same Dialink account, even if its email changes.
    - Otherwise Google must have verified the address (`401 google-email-not-verified` if not). An existing patient with that address is linked and their address counts as confirmed; a new address gets a patient account with a confirmed address and **no password** (`forgot-password` sets one). Names come from Google.
+   - **Unlinking:** `DELETE /api/v1/auth/google` (signed in) removes the link and emails a notice. It is refused with `409 password-required` while the account has no password, so nobody locks themselves out; `409 google-not-linked` if there is nothing to unlink. `GET /api/v1/users/{id}` shows `passwordSet` and `googleLinked`.
    - Providers and admins get `403 google-sign-in-patients-only`: they sign in with a password and their authenticator. A suspended or deactivated account gets `401`. An account already linked to a different Google account gets `409 google-account-conflict`.
 
 **MFA for providers and admins (required).** For them, `login` returns no tokens but `{ "mfaRequired": "ENROLL" | "VERIFY", "mfaToken", "expiresIn" }` (10 minutes):

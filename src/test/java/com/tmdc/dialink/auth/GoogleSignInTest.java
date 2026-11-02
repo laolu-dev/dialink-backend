@@ -10,6 +10,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.tmdc.dialink.support.BookingFixtures;
 import com.tmdc.dialink.support.IntegrationTestBase;
+import com.tmdc.dialink.support.SentEmails;
 import com.tmdc.dialink.user.Role;
 import com.tmdc.dialink.user.User;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -44,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Patients sign in with Google; ID tokens are signed here with a local key standing in for Google's. */
 @AutoConfigureMockMvc
-@Import({BookingFixtures.class, GoogleSignInTest.LocalGoogleKeys.class})
+@Import({BookingFixtures.class, SentEmails.class, GoogleSignInTest.LocalGoogleKeys.class})
 @TestPropertySource(properties = "dialink.google.client-ids=" + GoogleSignInTest.CLIENT_ID + ",other-platform-client")
 class GoogleSignInTest extends IntegrationTestBase {
 
@@ -72,6 +74,9 @@ class GoogleSignInTest extends IntegrationTestBase {
 
     @Autowired
     BookingFixtures fixtures;
+
+    @Autowired
+    SentEmails emails;
 
     @Test
     void aNewAddressGetsAPatientAccountWithAConfirmedAddressAndNoPassword() throws Exception {
@@ -186,6 +191,60 @@ class GoogleSignInTest extends IntegrationTestBase {
 
         google(token(claims(subject(), email))).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type").value("urn:dialink:problem:google-account-conflict"));
+    }
+
+    @Test
+    void aPatientWithAPasswordCanUnlinkGoogle() throws Exception {
+        String email = "unlink-" + UUID.randomUUID() + "@example.com";
+        mvc.perform(post("/api/v1/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("email", email, "password", BookingFixtures.PASSWORD,
+                                "firstName", "Ngozi", "lastName", "Eze"))))
+                .andExpect(status().isCreated());
+        String subject = subject();
+        String token = accessToken(google(token(claims(subject, email))).andExpect(status().isOk()));
+        UUID id = userId(email);
+        self(id, token).andExpect(jsonPath("$.googleLinked").value(true)).andExpect(jsonPath("$.passwordSet").value(true));
+
+        mvc.perform(delete("/api/v1/auth/google").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        self(id, token).andExpect(jsonPath("$.googleLinked").value(false));
+        assertThat(emails.last(email).subject()).isEqualTo("Google sign-in was removed from your Dialink account");
+        mvc.perform(delete("/api/v1/auth/google").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:dialink:problem:google-not-linked"));
+        login(email, BookingFixtures.PASSWORD).andExpect(status().isOk());
+        // The same Google account links again at its next sign-in, through the matching address.
+        google(token(claims(subject, email))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM user_identities WHERE user_id = ?", Integer.class, id))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void anAccountWithoutAPasswordCannotUnlinkGoogle() throws Exception {
+        String email = "google-only-" + UUID.randomUUID() + "@gmail.com";
+        String token = accessToken(google(token(claims(subject(), email))).andExpect(status().isCreated()));
+        UUID id = userId(email);
+        self(id, token).andExpect(jsonPath("$.passwordSet").value(false)).andExpect(jsonPath("$.googleLinked").value(true));
+
+        mvc.perform(delete("/api/v1/auth/google").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value("urn:dialink:problem:password-required"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM user_identities WHERE user_id = ?", Integer.class, id))
+                .isEqualTo(1);
+    }
+
+    private ResultActions self(UUID id, String token) throws Exception {
+        return mvc.perform(get("/api/v1/users/{id}", id).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+    }
+
+    private String accessToken(ResultActions result) throws Exception {
+        return json.readTree(result.andReturn().getResponse().getContentAsString()).get("accessToken").asString();
+    }
+
+    private UUID userId(String email) {
+        return jdbc.queryForObject("SELECT id FROM users WHERE email = ?", UUID.class, email.toLowerCase());
     }
 
     private ResultActions google(String idToken) throws Exception {

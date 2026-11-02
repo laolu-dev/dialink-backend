@@ -1,6 +1,6 @@
 # Open Questions
 
-Decisions that need human input (spec section 12) or that deviate from the spec. Each entry records the temporary assumption in effect.
+Decisions that need human input (spec section 12) or that deviate from the spec. Each entry records the temporary assumption in effect. Work that is decided but not done yet is under [Open tasks](#open-tasks) at the end.
 
 | # | Question | Status | Temporary assumption / decision |
 | :--- | :--- | :--- | :--- |
@@ -40,4 +40,55 @@ Decisions that need human input (spec section 12) or that deviate from the spec.
 | 34 | Chat or messaging between patients and providers. | Open (product decision) | Not in v1. Messages would be PHI: encrypted at rest, covered by RLS, and their notifications must not contain the text. |
 | 35 | File uploads (lab results, IDs). | Open (product decision) | Not in v1. Needs object storage under a BAA, malware scanning, size and type limits, and encrypted, access-checked downloads. |
 | 36 | Notification channels beyond email (SMS, push). | **Decided for now** (2026-10-31, project owner): email only for v1 | Email goes through the outbox (#22). SMS (e.g. Termii) or push (FCM) can be added behind the same interface; each is a third party receiving user data, and messages must stay free of health information. |
-| 37 | Signing in with Google. | **Decided** (2026-10-31, project owner): patients only, mobile only | `POST /auth/google` takes the ID token from Google Sign-In on the device, checked against the Android and iOS client IDs (`GOOGLE_CLIENT_IDS`). An existing patient with the same Google-verified address is linked automatically; a new address gets a patient account with no password. Providers and admins keep password plus authenticator. Google receives nothing from Dialink, so no BAA is needed. Not built yet: unlinking Google, and a web client ID. |
+| 37 | Signing in with Google. | **Decided** (2026-10-31, project owner): patients only, mobile only | `POST /auth/google` takes the ID token from Google Sign-In on the device, checked against the Android and iOS client IDs (`GOOGLE_CLIENT_IDS`). An existing patient with the same Google-verified address is linked automatically; a new address gets a patient account with no password. Providers and admins keep password plus authenticator. Google receives nothing from Dialink, so no BAA is needed. Android ID tokens carry the **Web** client ID as their audience (the app passes it as `serverClientId`; the Android client only registers the package and signing key), and iOS tokens carry the iOS client ID, so `GOOGLE_CLIENT_IDS` lists the Web and iOS client IDs; a future web app uses the same Web client ID. Unlinking: `DELETE /auth/google`, refused while the account has no password (built 2026-11-01). |
+
+## Open tasks
+
+Work that is decided but not done, as of 2026-11-01. Remove a row when it is done.
+
+### Setup (project owner)
+
+| Task | Why | How |
+| :--- | :--- | :--- |
+| Create Google OAuth clients and set `GOOGLE_CLIENT_IDS` on dev | Google sign-in answers `404 google-sign-in-disabled` until then (#37) | `DEPLOYMENT.md` section 6: a **Web** client (its ID is what Android tokens carry), an Android client (package and SHA-1) and an iOS client; list the Web and iOS client IDs |
+| Set up Amazon SES and switch email to `smtp` | Dev only writes emails to the logs; prod must send them (#22) | `DEPLOYMENT.md` section 5 |
+| Set `PATIENT_LINK_BASE_URL` | Email links hold only a code until the mobile app's link domain is set | Once the mobile app has its universal-link / App Links domain |
+| Fill in the incident contacts | `SECURITY.md` still has placeholders | `SECURITY.md`, *Incident response* |
+
+### Before prod (dev → main stays blocked until these are done)
+
+| Task | Reference |
+| :--- | :--- |
+| BAAs with Vercel, Neon and AWS (needs funding) | #6, #8, #9 |
+| Keep-warm ping, so reminders and email retries run on time | #11 |
+| Choose the prod region (Frankfurt or London halves the round trip from Lagos; Neon cannot move a project later) | #29 |
+| Decide whether encryption keys move to a KMS | #4 |
+| Choose a tracing service and turn on export | #31 |
+| Separate Google OAuth clients for prod | #37 |
+
+### Waiting on decisions
+
+| Task | Reference |
+| :--- | :--- |
+| Retention periods, purge job and patient account deletion (lawyer) | #5 |
+| Payments (business model) | #33 |
+| Chat between patients and providers | #34 |
+| File uploads | #35 |
+| Video consultations (v2) | #32 |
+
+### Mobile app (separate session)
+
+| Task |
+| :--- |
+| Email links: verify-email and reset-password from the URL fragment, with a paste-the-code fallback |
+| `emailVerified`, the resend action, and `403 email-not-verified` when booking |
+| Forgot, reset and change password screens (store the new tokens after a change) |
+| Google Sign-In (ID token to `POST /auth/google`), and unlinking it |
+| Provider search and the specialty filter |
+
+### Backend
+
+| Task | Notes |
+| :--- | :--- |
+| Extend the dev smoke test | `scripts/smoke-dev.py` does not cover password reset, suspension, provider search, the audit view or Google sign-in (CI does) |
+| Linking a Google account with a different address while signed in | Not planned yet; today linking happens automatically only for the same Google-verified address |

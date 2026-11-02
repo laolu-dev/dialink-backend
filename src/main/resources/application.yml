@@ -152,8 +152,9 @@ dialink:
     base-url: ${WEB_BASE_URL:}
     patient-base-url: ${PATIENT_LINK_BASE_URL:}
 
-  # Google sign-in for patients (GoogleProperties): the mobile apps' OAuth client IDs
-  # (Android and iOS), comma-separated. Unset turns Google sign-in off.
+  # Google sign-in for patients (GoogleProperties): the OAuth client IDs ID tokens may be
+  # issued to, comma-separated: the Web client (Android tokens carry it) and the iOS client.
+  # Unset turns Google sign-in off.
   google:
     client-ids: ${GOOGLE_CLIENT_IDS:}
 
