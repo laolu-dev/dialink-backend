@@ -47,7 +47,8 @@ Hotfixes branch from `main` (`fix/...`), merge into `main`, then merge `main` ba
 
 Flyway migrations are forward-only and immutable. Because every migration runs on dev before prod, a migration that fails on dev never reaches production. Never edit a migration after it has run on dev; add a new version instead.
 
-## Still to do
+## Per-environment settings
 
-- Per-environment JWT issuer claim (`iss`), added with authentication in Phase 3.
-- Per-environment CORS allow-list (Phase 7).
+- Access tokens carry a per-environment issuer (`iss`), checked on every request, as defence in depth behind the separate `JWT_SECRET`.
+- `CORS_ALLOWED_ORIGINS` is set per environment; a wildcard stops startup.
+- Email, Google sign-in and link settings (`EMAIL_PROVIDER`, `GOOGLE_CLIENT_IDS`, `PATIENT_LINK_BASE_URL`) are per environment too: use separate SES settings and separate Google OAuth clients for dev and prod ([DEPLOYMENT.md](DEPLOYMENT.md)).

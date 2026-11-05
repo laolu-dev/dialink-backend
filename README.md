@@ -183,7 +183,7 @@ Every response carries `Content-Security-Policy` (nothing may load or frame an A
 
 ## API Documentation and Endpoints 📑
 
-The application exposes a RESTful API for the mobile client. Swagger/OpenAPI documentation is available once the app is running.
+The application exposes a RESTful API for the mobile client. Swagger/OpenAPI documentation is available once the app is running. Building the patient app? Start with [docs/MOBILE_CLIENT.md](docs/MOBILE_CLIENT.md): the endpoints it uses, error handling, token storage, email links and Google sign-in setup.
 
 | Method | Endpoint | Who may call it | Status |
 | :--- | :--- | :--- | :--- |
@@ -283,7 +283,7 @@ Patient date of birth, address and emergency contact are encrypted in the databa
 - Lost phone and no recovery codes: another admin calls `POST /api/v1/users/{id}/mfa/reset`; the person sets up a new authenticator at the next sign-in. Admins cannot reset their own.
 - Until the web app exists, set up your own account's MFA on dev with `/usr/bin/python3 scripts/mfa-setup.py` (shows the setup key and recovery codes in your terminal only).
 
-Patients sign in with a password only.
+Patients sign in with a password or with Google (see step 8 above), without an authenticator.
 
 Access tokens are also checked against the account on every request: suspending, deleting or changing the role of an account, signing out everywhere, or resetting someone's MFA stops their access tokens immediately, not when they expire.
 
@@ -329,13 +329,13 @@ Tests run against a real PostgreSQL 18 container via Testcontainers, so Docker m
 
 ### Smoke-testing a deployed environment
 
-`scripts/smoke-dev.py` checks a running API end to end over HTTP: invites, provider setup, booking, retries, limits, free slots, rescheduling, the appointment lifecycle, patient profiles and who can see what (82 checks). Run it after a deploy:
+`scripts/smoke-dev.py` checks a running API end to end over HTTP: invites, MFA, email confirmation, passwords (forgot, a bad reset link, change), Google sign-in and unlinking, provider setup and search, booking, retries, limits, free slots, rescheduling, the appointment lifecycle and its audit trail, patient profiles, who can see what, and suspending and reactivating an account. Run it after a deploy:
 
 ```bash
 /usr/bin/python3 scripts/smoke-dev.py
 ```
 
-It asks for an admin email, password and current authenticator code in the terminal (the admin must have run `scripts/mfa-setup.py` once); the password is not shown and nothing secret is printed, so the output can be shared. It enrols the synthetic providers it creates in MFA itself. Use `--base-url http://localhost:8080` for a local run. It only runs against dev or localhost, creates new synthetic `smoke-…@example.com` accounts each time (they remain, as accounts are soft-deleted only), and signs out only the sessions it opened. Python standard library only; on macOS use `/usr/bin/python3` if another Python reports certificate errors.
+It asks for an admin email, password and current authenticator code in the terminal (the admin must have run `scripts/mfa-setup.py` once); the password is not shown and nothing secret is printed, so the output can be shared. It enrols the synthetic providers it creates in MFA itself. Use `--base-url http://localhost:8080` for a local run. It only runs against dev or localhost, creates new synthetic `smoke-…@example.com` accounts each time and deactivates them at the end (they stay in the database, as accounts are soft-deleted only), and signs out only the sessions it opened. A reset link only reaches an inbox (on dev, the log), so a full password reset is not checked; change-password is. Python standard library only; on macOS use `/usr/bin/python3` if another Python reports certificate errors.
 
 ---
 

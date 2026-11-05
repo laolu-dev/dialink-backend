@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """End-to-end smoke test of a deployed Dialink API (dev by default).
 
-Walks every live flow as real HTTP calls: invites, MFA, provider setup,
-booking, idempotency, limits, free slots, rescheduling, the appointment
-lifecycle, patient profiles and who-sees-what. Prints one PASS/FAIL line per check and
+Walks every live flow as real HTTP calls: invites, MFA, passwords, Google
+sign-in, provider setup and search, booking, idempotency, limits, free slots,
+rescheduling, the appointment lifecycle and its audit trail, patient profiles,
+who-sees-what, and suspending accounts. Prints one PASS/FAIL line per check and
 exits non-zero if any check fails.
 
 Usage (from the repo root):
@@ -15,8 +16,9 @@ echoed and never printed), then for the admin's current authenticator code.
 The admin must have set up MFA first (scripts/mfa-setup.py). The synthetic
 providers it creates are enrolled in MFA by the script itself. Nothing secret is written to the output, so the
 results can be shared. Every run creates new synthetic accounts named
-smoke-<run>-...@example.com with dummy data; accounts are soft-delete only,
-so they stay in the database. Never run it where real patients exist: it
+smoke-<run>-...@example.com with dummy data. At the end the admin deactivates
+them, so they cannot sign in again; they stay in the database (soft delete
+only). Never run it where real patients exist: it
 refuses production-looking hosts.
 
 Standard library only. On macOS use /usr/bin/python3 if another Python
@@ -298,14 +300,16 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     # --- providers -----------------------------------------------------------------
     c.start("Providers and schedules")
 
-    def provider_profile(user_id, tag):
-        r = api.call("POST", "/providers", admin, {"userId": user_id, "specialty": "General practice",
+    specialty = f"Smoke specialty {run}"  # unique to this run, so search results are predictable
+
+    def provider_profile(user_id, tag, field="General practice"):
+        r = api.call("POST", "/providers", admin, {"userId": user_id, "specialty": field,
                                                   "licenseNumber": f"LIC-SMOKE-{run}-{tag}", "timeZone": ZONE})
         c.status(f"admin creates profile for {tag}", r, 201, required=True)
         return r.get("id")
 
     dr_profile = provider_profile(dr_id, "dr")
-    dr2_profile = provider_profile(dr2_id, "dr2")
+    dr2_profile = provider_profile(dr2_id, "dr2", specialty)
     dr2 = login(email("dr2"), PASSWORD, "second provider enrols and signs in")
     days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
     for token, profile, tag in ((dr, dr_profile, "dr"), (dr2, dr2_profile, "dr2")):
@@ -320,6 +324,21 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     r = api.call("GET", f"/providers/{dr_profile}", p1)
     c.check("patients see the provider without license or account id",
             r.status == 200 and r.get("licenseNumber") is None and r.get("userId") is None and r.get("lastName") == "Provider", r.status)
+
+    c.start("Provider search")
+
+    def search(**query):
+        return api.call("GET", "/providers?" + urllib.parse.urlencode(query), p1)
+
+    r = search(specialty=specialty.upper())
+    c.check("search by specialty ignores case and finds dr2 only",
+            r.status == 200 and [i.get("id") for i in r.get("items") or []] == [dr2_profile], f"{r.status} {r.get('totalElements')}")
+    r = search(specialty=run, name="second")
+    c.check("specialty and name together", r.get("totalElements") == 1, r.get("totalElements"))
+    c.check("a name nobody has finds nothing", search(specialty=run, name="nobody").get("totalElements") == 0)
+    c.check("% is taken literally, not as a wildcard", search(specialty=f"%{run}").get("totalElements") == 0)
+    r = api.call("GET", "/providers/specialties", p1)
+    c.check("the specialty list includes the new specialty", r.status == 200 and specialty in (r.json or []), r.status)
 
     # --- booking -------------------------------------------------------------------
     day = datetime.datetime.now(zoneinfo.ZoneInfo(ZONE)).date() + datetime.timedelta(days=3)
@@ -417,6 +436,15 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     c.status("p1 tries to move onto p2's slot", api.call("PATCH", f"/appointments/{a3}/reschedule", p1, {"startTime": at(10)}), 409, "slot-unavailable")
     c.check("a refused move changes nothing", api.call("GET", f"/appointments/{a3}", p1).get("status") == "REQUESTED")
 
+    c.start("Appointment audit")
+    r = api.call("GET", f"/appointments/{a1}/audit", admin)
+    moves = [(e.get("oldStatus"), e.get("newStatus")) for e in (r.json or [])]
+    c.check("admin reads the history: requested, confirmed, cancelled by the move",
+            r.status == 200 and moves == [(None, "REQUESTED"), ("REQUESTED", "CONFIRMED"), ("CONFIRMED", "CANCELLED")], moves or r.status)
+    c.check("each change records who made it", r.status == 200 and all(e.get("changedBy") for e in r.json or []))
+    c.status("patients cannot read it", api.call("GET", f"/appointments/{a1}/audit", p1), 403)
+    c.status("providers cannot read it", api.call("GET", f"/appointments/{a1}/audit", dr), 403)
+
     c.start("Cancel and delete")
     c.status("p2 deletes own requested appointment", api.call("DELETE", f"/appointments/{a4}", p2), 204)
     c.status("deleted appointment is gone", api.call("GET", f"/appointments/{a4}", p2), 404)
@@ -428,6 +456,60 @@ def run_checks(api, c, run, admin_email, admin_password, sessions):
     c.status("provider's access to p1's profile ends", api.call("GET", f"/users/{p1_id}/patient-profile", dr), 404)
     r, starts = free(p1, dr_profile)
     c.check("all 16 slots are free again", r.get("totalElements") == 16, r.get("totalElements"))
+
+    # --- passwords -----------------------------------------------------------------
+    # The reset link itself only reaches an inbox (on dev, the log), so reset is checked
+    # up to the link; change-password is checked end to end.
+    c.start("Passwords")
+    c.status("forgot password for an unknown address answers the same",
+             api.call("POST", "/auth/forgot-password", body={"email": f"smoke-{run}-nobody@example.com"}), 202)
+    c.status("forgot password for a real account", api.call("POST", "/auth/forgot-password", body={"email": email("p0")}), 202)
+    c.status("an unknown reset link is refused",
+             api.call("POST", "/auth/reset-password", body={"token": "not-a-real-token", "password": PASSWORD + "x"}), 400, "invalid-reset-link")
+    c.status("change password with the wrong current one",
+             api.call("POST", "/auth/change-password", p0, {"currentPassword": "wrong " + PASSWORD, "newPassword": PASSWORD + " new"}),
+             400, "wrong-password")
+    r = keep(api.call("POST", "/auth/change-password", p0, {"currentPassword": PASSWORD, "newPassword": PASSWORD + " new"}))
+    c.check("change password returns new tokens for this device", r.status == 200 and r.get("accessToken"), r.status)
+    c.status("the old access token stops working", api.call("GET", f"/users/{subject(p0)}", p0), 401)
+    if r.get("accessToken"):
+        c.status("the new access token works", api.call("GET", f"/users/{subject(p0)}", r.get("accessToken")), 200)
+    c.status("the old password no longer signs in",
+             api.call("POST", "/auth/login", body={"email": email("p0"), "password": PASSWORD}), 401)
+    login(email("p0"), PASSWORD + " new", "the new password signs in", required=False)
+
+    # --- Google --------------------------------------------------------------------
+    c.start("Google sign-in")
+    r = api.call("POST", "/auth/google", body={"idToken": "not-a-google-token"})
+    c.check("a token that is not Google's is refused (or Google sign-in is off)",
+            (r.status, r.problem) in ((401, "invalid-google-token"), (404, "google-sign-in-disabled")), f"{r.status} {r.problem}")
+    r = api.call("GET", f"/users/{p1_id}", p1)
+    c.check("user details say whether a password is set and Google is linked",
+            r.status == 200 and r.get("passwordSet") is True and r.get("googleLinked") is False, r.status)
+    c.status("unlinking when nothing is linked", api.call("DELETE", "/auth/google", p1), 409, "google-not-linked")
+
+    # --- account status ------------------------------------------------------------
+    c.start("Suspending accounts")
+    c.status("admin cannot suspend themselves", api.call("POST", f"/users/{subject(admin)}/suspend", admin), 403)
+    c.status("a patient cannot suspend anyone", api.call("POST", f"/users/{dr2_id}/suspend", p1), 403)
+    r = api.call("POST", f"/users/{dr2_id}/suspend", admin)
+    c.check("admin suspends the second provider", r.status == 200 and r.get("status") == "SUSPENDED", r.status)
+    c.status("their access token stops working at once", api.call("GET", f"/users/{dr2_id}", dr2), 401)
+    c.status("they cannot sign in", api.call("POST", "/auth/login", body={"email": email("dr2"), "password": PASSWORD}), 401)
+    c.status("they leave the directory", api.call("GET", f"/providers/{dr2_profile}", p1), 404)
+    c.status("suspending twice", api.call("POST", f"/users/{dr2_id}/suspend", admin), 409, "invalid-status-change")
+    r = api.call("POST", f"/users/{dr2_id}/reactivate", admin)
+    c.check("admin reactivates them", r.status == 200 and r.get("status") == "ACTIVE", r.status)
+    c.status("they are back in the directory", api.call("GET", f"/providers/{dr2_profile}", p1), 200)
+    r = api.call("GET", f"/users/{dr2_id}/status-history", admin)
+    c.check("the status history has both changes, newest first",
+            r.status == 200 and [i.get("newStatus") for i in r.get("items") or []] == ["ACTIVE", "SUSPENDED"], r.status)
+
+    # --- clean up ------------------------------------------------------------------
+    c.start("Clean up")
+    ids = [dr_id, dr2_id, p1_id, subject(p2), subject(p0)]
+    statuses = [api.call("POST", f"/users/{i}/deactivate", admin).status for i in ids if i]
+    c.check("admin deactivates this run's accounts", statuses == [200] * len(statuses) and len(statuses) == 5, statuses)
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ V3 fails the migration if the app role does not exist or is a superuser.
 ## Migrations
 
 - Location: `src/main/resources/db/migration`, named `V<n>__<description>.sql`.
-- Applied automatically at startup. Hibernate runs with `ddl-auto=validate` and never changes the schema.
+- On dev and prod, CI applies new migrations to the database before each deploy, and the app does not migrate at startup ([DEPLOYMENT.md](DEPLOYMENT.md)). Tests and local runs apply them at startup. Hibernate runs with `ddl-auto=validate` and never changes the schema.
 - `flyway clean` is disabled in every profile.
 - Never edit a migration that has been applied anywhere. Add a new version instead.
 
