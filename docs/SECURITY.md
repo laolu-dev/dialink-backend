@@ -50,7 +50,7 @@ How Dialink protects patient data, how to rotate keys, and what to do in an inci
 - Keys come from environment variables, not a key management service (#4). PHI key rotation is built, but a person starts it (see *Key rotation*).
 - Retention periods and the erasure process await legal advice for Nigeria (#5).
 - No BAAs yet, so production must not hold real patient data (#6, #8).
-- Patients sign in with a password only; MFA is required only for providers and admins (#16).
+- Patients sign in with a password or with Google (#37); MFA is required only for providers and admins (#16). Google sign-in is refused for providers and admins.
 
 ## Key rotation
 
