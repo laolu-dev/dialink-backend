@@ -34,7 +34,7 @@ feat/<topic> ──PR──▶ dev ──(testers verify)──PR──▶ main
                dev environment                prod environment
 ```
 
-1. Cut a branch from `dev`: `feat/...`, `fix/...` or `chore/...`.
+1. Cut a branch from `dev`, the default branch on GitHub: `feat/...`, `fix/...` or `chore/...`.
 2. Open a pull request into `dev`. CI must pass, including the Testcontainers suite.
 3. Merging deploys to the **dev** environment. The pipeline applies any new migrations to the dev database first (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 4. Testers verify the feature on dev.

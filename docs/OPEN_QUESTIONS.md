@@ -44,7 +44,7 @@ Decisions that need human input (spec section 12) or that deviate from the spec.
 
 ## Open tasks
 
-Work that is decided but not done, as of 2026-11-01. Remove a row when it is done.
+Work that is decided but not done, as of 2026-12-16. Remove a row when it is done.
 
 ### Setup (project owner)
 
@@ -90,5 +90,5 @@ Work that is decided but not done, as of 2026-11-01. Remove a row when it is don
 
 | Task | Notes |
 | :--- | :--- |
-| Run the extended dev smoke test once | `scripts/smoke-dev.py` now covers passwords, Google sign-in, provider search, the audit view and suspension (2026-11-05), but those checks have not run against dev yet; it needs the admin password and authenticator code |
+| Find out why a cold start on dev returned a 500 | On 2026-11-16 the first request after dev had idled (`/actuator/health`) got a 500 after about 31 s; the next three got 200. The 2026-10-31 measurement saw no 5xx (#11). Needs the Vercel runtime logs of a failing request |
 | Linking a Google account with a different address while signed in | Not planned yet; today linking happens automatically only for the same Google-verified address |
